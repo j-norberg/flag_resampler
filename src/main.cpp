@@ -38,7 +38,8 @@ enum ExitCode {
 const int k_min_sample_rate = 8000;
 const int k_max_sample_rate = 768000;
 
-const char* VERSION_STRING = "flag_resampler 0.88";
+#define FLAG_VERSION "0.88"
+const char* VERSION_STRING = "flag_resampler " FLAG_VERSION;
 
 const char* USAGE_STRING =
 R"(
@@ -70,7 +71,7 @@ OPTIONAL
                             Lower is faster, with a wider transition band. Has no effect on
                             output size.
   -h, --help                Print this text to stdout and exit 0.
-      --version             Print "flag_resampler 0.88" to stdout and exit 0.
+      --version             Print "flag_resampler )" FLAG_VERSION R"(" to stdout and exit 0.
 
 OUTPUT
   Progress and diagnostics go to stderr.
