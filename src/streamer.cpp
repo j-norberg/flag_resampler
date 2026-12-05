@@ -322,7 +322,7 @@ void normalize_filter(double* filter_kernel, int filter_len, int up)
 		{
 			double diff = (filter_kernel[a] - filter_kernel[b]);
 			if (fabs(diff) > 0.000001)
-				puts("no symmetry, internal bug");
+				fputs("no symmetry, internal bug\n", stderr);
 		}
 	}
 #endif
@@ -415,10 +415,10 @@ void create_filter_self_convolved(double* out_kernel_buffer, int len1, int trans
 ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* input, int quality_percentage, int limit = 100000)
 {
 	if (quality_percentage < 1)
-		puts("ERROR");
+		fputs("ERROR\n", stderr);
 
 	if (quality_percentage > 100)
-		puts("ERROR");
+		fputs("ERROR\n", stderr);
 
 	// formula to deal with BW-limiting and upsampling
 	int filter_1_half_len = 500 + up * 500;
@@ -434,7 +434,7 @@ ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* inpu
 	// clamp
 	if (filter_1_half_len > limit)
 	{
-		printf("limit half-len to %d\n", limit);
+		fprintf(stderr, "limit half-len to %d\n", limit);
 		filter_1_half_len = limit;
 	}
 
@@ -451,8 +451,8 @@ ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* inpu
 	int transform_len = 1 << bits;
 
 	int inbuf_len = transform_len - filter_2_len;
-	printf("FFT bits=%d, transform-len=%dK, filter-len=%dK, inbuf-len=%dK, BW=%f\n", bits, transform_len / 1024, filter_2_len / 1024, inbuf_len / 1024, bw);
-	fflush(stdout);
+	fprintf(stderr, "FFT bits=%d, transform-len=%dK, filter-len=%dK, inbuf-len=%dK, BW=%f\n", bits, transform_len / 1024, filter_2_len / 1024, inbuf_len / 1024, bw);
+	fflush(stderr);
 
 	double* filter_kernel = (double*)pffftd_aligned_malloc(transform_len * sizeof(double)); // filter_kernel is only used in init
 	memset(filter_kernel, 0, transform_len * sizeof(double));
@@ -488,8 +488,8 @@ ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* inpu
 	case 23: upsampler = new StreamerUpT<23>(filter_kernel, filter_2_len, up, input); break;
 
 	default:
-		printf("requested %d bits of FFT, too much\n", bits);
-		fflush(stdout);
+		fprintf(stderr, "requested %d bits of FFT, too much\n", bits);
+		fflush(stderr);
 		assert(false);
 		break;
 	}
@@ -508,7 +508,7 @@ ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* inpu
 
 ISampleProducer* make_upsampler_pair(int up1, int up2, double bw, ISampleProducer* input, int quality_percentage)
 {
-	printf("Up-pair of %dx(HQ) and %dx\n", up1, up2);
+	fprintf(stderr, "Up-pair of %dx(HQ) and %dx\n", up1, up2);
 	int limit = 600;
 	if (quality_percentage < 90)
 		limit = 80;
@@ -568,18 +568,18 @@ ISampleProducer* streamer_factory(ISampleProducer* input, int sr_out, int qualit
 				if (1 == decimate)
 				{
 					// if decimate with 1, just pass-through instead...
-					printf("Integer Upsampling: up = %d\n", up);
+					fprintf(stderr, "Integer Upsampling: up = %d\n", up);
 					return upsampler;
 				}
 
-				printf("Rational: %d / %d\n", up, decimate);
+				fprintf(stderr, "Rational: %d / %d\n", up, decimate);
 				return new TrivialDecimator(decimate, upsampler);
 			}
 		}
 	}
 
 	// interpolated
-	printf("Not rational enough: %d / %d (will go through 32x)\n", sr_out, sr_in);
+	fprintf(stderr, "Not rational enough: %d / %d (will go through 32x)\n", sr_out, sr_in);
 	return new InterpolatedSampler(sr_out, make_upsampler_chain(32, bw, input, quality_percentage));
 }
 

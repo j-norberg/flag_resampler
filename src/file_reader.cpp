@@ -319,7 +319,7 @@ void FileReader::read_data_from_file(size_t frame_offset, size_t frame_count)
 	}
 	else
 	{
-		puts("did not expect to get here");
+		fputs("did not expect to get here\n", stderr);
 	}
 
 	// filled buffer, good, nothing more to do
