@@ -42,42 +42,67 @@ In windows, drag and drop wav or flac files onto the bat-files named "Convert-To
 
 ### Command-line Options ###
 
-use like this:
+Converts the sample rate of one audio file. Reads WAV or FLAC, writes WAV.
+Channel count is preserved. Metadata chunks are dropped.
 
-flag_resampler.exe -i infile.wav -o outfile.wav -r 44100 -f [16, 24, f32, f64]
+```
+flag_resampler -i <input> -o <output> -r <rate> [-f <format>] [-q <percent>] [--overwrite]
+flag_resampler --help | --version | --test
+```
 
-(-r is required)
+(`flag_resampler --help` prints this information too.)
 
-or:
+#### Required ####
 
-flag_resampler.exe --input infile.wav --output outfile.wav --sample_rate 44100 --format [16, 24, f32, f64]
+* `-i`, `--input <path>`: WAV (PCM 8/16/24/32-bit, float 32/64) or FLAC (any bit depth). Reading from stdin is not supported.
+* `-o`, `--output <path>`: output WAV path. Fails if the file exists unless `--overwrite` is given.
+* `-r`, `--sample_rate <hz>`: target rate, integer 8000-768000. Any value works; it isn't limited to the common ones (44100, 48000, 88200, 96000, 176400, 192000). If it equals the input rate, the audio is copied with only format conversion.
 
--i / --input is followed by a path to wave/flac file
+#### Optional ####
 
--o / --output is followed by a path to wave file that will write to
+* `-f`, `--format <fmt>`: output sample format (default: f32). Write exactly one value, no brackets.
+  * `16`: 16-bit int, TPDF dithered (useful for CD)
+  * `24`: 24-bit int, TPDF dithered (useful for DVD/Blu-ray)
+  * `f32`: 32-bit IEEE float, no dither (default)
+  * `f64`: 64-bit IEEE float, no dither (best quality)
+* `-q`, `--quality <1-100>`: filter length as a percent of maximum (default: 100). Lower is faster, with a wider transition band. Has no effect on output size.
+* `--overwrite`: replace the output file if it already exists (otherwise the program refuses).
+* `-h`, `--help`: print the usage text to stdout and exit 0.
+* `-v`, `--version`: print `flag_resampler 0.88` to stdout and exit 0.
+* `-t`, `--test`: run the built-in self tests (resamples sines in memory and checks the error against the ideal result). Progress goes to stderr; exits 0 if all pass, 4 if any fail. No other flags are needed.
 
--r / --sample_rate followed by desired sample rate (8000 - 768000, for instance 44100, 48000, 96000, 192000)
+#### Output ####
 
--q / --quality followed by a percentage, 1 - 100 (default is 100)
+Progress and diagnostics go to stderr. stdout gets a single line of json:
 
---overwrite replace the output file if it already exists (otherwise the program refuses)
+```
+{"input_rate":44100,"output_rate":48000,"channels":2,"frames_in":1323000,"frames_out":1440000,"format":"f32"}
+```
 
--h / --help prints the usage text, -v / --version prints the version
+Clipping: integer formats clamp samples above 0 dBFS; float formats never clamp.
 
--t / --test runs the built-in self tests (in-memory sine conversions checked against the ideal result). Exits 0 if all pass, 4 if any fail.
+#### Exit codes ####
 
-Progress and diagnostics go to stderr, stdout gets a single line of json when done.
-Exit codes: 0 ok, 1 bad arguments, 2 cannot read input, 3 cannot write output, 4 internal error.
+| Code | Meaning |
+|------|---------|
+| 0 | success |
+| 1 | bad arguments (message names the offending flag) |
+| 2 | cannot read input / unsupported input format |
+| 3 | cannot write output (exists without `--overwrite`, permission, disk full) |
+| 4 | internal error |
 
--f / --format are one of these:
+#### Examples ####
 
-16 = 16 bit dithered (useful for CD)
+```bash
+# CD master from a 96 kHz FLAC
+flag_resampler -i master.flac -o cd.wav -r 44100 -f 16
 
-24 = 24 bit dithered (useful for DVD/Blu-ray)
+# Game audio to 48 kHz float
+flag_resampler -i sfx_44k.wav -o sfx_48k.wav -r 48000
 
-f32 = 32 bit IEEE float (this is the default)
-
-f64 = 64 bit IEEE float (this is the best quality)
+# Fast preview at low quality
+flag_resampler -i in.wav -o preview.wav -r 22050 -q 30
+```
 
 
 ### Depencencies ###
