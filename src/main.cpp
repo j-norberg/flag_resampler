@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -112,10 +113,14 @@ const char* OutFormatToString(Writer::OutFormat format)
 		case Writer::eFmtInt24Dithered: return "24";
 		case Writer::eFmtInt16Dithered: return "16";
 	}
+	return "unknown";
 }
 
+// takes ownership of reader (it is deleted on all paths)
 ExitCode perform_conversion(const std::string& out_file, int out_sr, int quality, Writer::OutFormat format, ISampleProducer* reader, int64_t in_frame_count, bool is_flac)
 {
+	std::unique_ptr<ISampleProducer> owned_reader(reader);
+
 	// time the whole thing, setup and all
 	Timer t1;
 	t1.reset();
@@ -126,31 +131,42 @@ ExitCode perform_conversion(const std::string& out_file, int out_sr, int quality
 	// calculate out-file samples, round to closest
 	int64_t out_frame_count = (out_sr * in_frame_count + (in_sample_rate / 2)) / in_sample_rate;
 
-	ISampleProducer* streamer = nullptr;
+	// the streamer owns its input (the reader), so release ownership once it is created
+	std::unique_ptr<ISampleProducer> streamer;
 
 	// check special case
 	if (in_sample_rate == out_sr)
 	{
-		fputs("note: sample-rates same, will still output file", stderr);
-		streamer = reader;
+		fputs("note: sample-rates same, will still output file\n", stderr);
+		streamer = std::move(owned_reader);
 	}
 	else
 	{
-		//
-		streamer = streamer_factory(reader, out_sr, quality);
+		streamer.reset(streamer_factory(owned_reader.release(), out_sr, quality));
 	}
 
-	if (streamer == nullptr)
+	if (!streamer)
 	{
-		// issue?
-		fputs("error: can not create converter?", stderr);
+		fputs("error: can not create converter?\n", stderr);
 		return ExitError;
 	}
 
-	Writer writer(out_file.c_str(), out_frame_count, streamer, format);
+	Writer writer(out_file.c_str(), out_frame_count, streamer.get(), format);
+
+	if (writer.get_error_code() == Writer::eNoFile)
+	{
+		fprintf(stderr, "error: can not create output file %s\n", out_file.c_str());
+		return ExitBadOutput;
+	}
 
 	while (writer.update())
 		put_progress(writer.get_progress_percent());
+
+	if (writer.get_error_code() == Writer::eWriteError)
+	{
+		fprintf(stderr, "\nerror: failed writing output file %s (disk full?)\n", out_file.c_str());
+		return ExitBadOutput;
+	}
 
 	float elapsed1 = (float)t1.elapsed_ms();
 
@@ -161,7 +177,7 @@ ExitCode perform_conversion(const std::string& out_file, int out_sr, int quality
 	else
 		fprintf(stderr, "\nConversion Done in %f ms \n", elapsed1);
 
-	delete streamer; // deletes their input
+	streamer.reset(); // deletes their input
 
 	printf(R"({"input_rate":%d,"output_rate":%d,"channels":%d,"frames_in":%lld,"frames_out":%lld,"format":"%s"})",
 		in_sample_rate,
@@ -265,14 +281,15 @@ int main(int argc, const char** argv)
 	}
 
 	// check input file
-	FileReader* reader = new FileReader(s.in_file.c_str());
+	std::unique_ptr<FileReader> reader(new FileReader(s.in_file.c_str()));
 	if (reader->get_error_code() != FileReader::eOk)
 	{
-		printf("can not open file %s\n", s.in_file.c_str());
-		// can not read file
+		fprintf(stderr, "can not open file %s\n", s.in_file.c_str());
 		return ExitBadInput;
 	}
 
-	ExitCode code = perform_conversion(s.out_file, s.out_sr, s.quality, s.format, reader, reader->get_frame_count(), reader->is_flac());
-	return code;
+	// read these before handing over ownership
+	int64_t frame_count = reader->get_frame_count();
+	bool is_flac = reader->is_flac();
+	return perform_conversion(s.out_file, s.out_sr, s.quality, s.format, reader.release(), frame_count, is_flac);
 }

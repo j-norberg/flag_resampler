@@ -26,7 +26,8 @@ public:
 		eInit,
 		eNoFile,
 		eActive,
-		eDone
+		eDone,
+		eWriteError
 	};
 
 private:
@@ -63,6 +64,8 @@ public:
 
 	int get_progress_percent()
 	{
+		if (_total_frame_count <= 0)
+			return 100;
 		return (int)((_frame_index * 100) / _total_frame_count);
 	};
 

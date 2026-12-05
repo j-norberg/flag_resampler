@@ -201,7 +201,14 @@ Writer::Writer(const char* file_name, int64_t total_frame_count, ISampleProducer
 	format.sampleRate = (uint32_t)input->get_sample_rate();
 
 	_wav = drwav_open_file_write(file_name, &format);
-	// fixme deal with write error
+	if (_wav == nullptr)
+	{
+		// can not create output file, caller checks get_error_code()
+		_state = eNoFile;
+		return;
+	}
+
+	_state = eActive;
 
 	_buf_interleaved_f64 = new double[(size_t)(k_writer_buf_frames * channel_count)];
 
@@ -235,7 +242,8 @@ Writer::Writer(const char* file_name, int64_t total_frame_count, ISampleProducer
 Writer::~Writer()
 {
 	// close
-	drwav_close(_wav);
+	if (_wav != nullptr)
+		drwav_close(_wav);
 
 	delete[] _buf_interleaved_f64;
 
@@ -248,9 +256,16 @@ Writer::~Writer()
 
 bool Writer::update()
 {
+	// nothing to do if the file could not be opened, a write failed, or we are done
+	if (_state != eActive)
+		return false;
+
 	// are we done yet?
 	if (_frame_index >= _total_frame_count)
+	{
+		_state = eDone;
 		return false;
+	}
 
 	bool keep_going = true;
 	int64_t prev_index = _frame_index;
@@ -336,8 +351,17 @@ bool Writer::update()
 	}
 
 	// write buffer
-	drwav_uint64 dummy_for_now = drwav_write(_wav, (uint64_t)(frame_count * channel_count), buffer_to_use);
-	(void)dummy_for_now; // fixme check for issues
+	drwav_uint64 expected = (drwav_uint64)(frame_count * channel_count);
+	drwav_uint64 written = drwav_write(_wav, expected, buffer_to_use);
+	if (written != expected)
+	{
+		// short write (disk full, etc.)
+		_state = eWriteError;
+		return false;
+	}
+
+	if (!keep_going)
+		_state = eDone;
 
 	// return
 	return keep_going;

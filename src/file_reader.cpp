@@ -182,6 +182,7 @@ FileReader::FileReader(const char* file_name)
 	_error_code = eNoFile;
 
 	_impl = new FileReaderImpl();
+	_buf_interleaved_f64 = nullptr;
 
 	// 1. try wav
 	_impl->_wav = drwav_open_file(file_name);
@@ -207,6 +208,10 @@ FileReader::FileReader(const char* file_name)
 			_error_code = eOk;
 		}
 	}
+
+	// no file, nothing to read (caller checks get_error_code)
+	if (_error_code != eOk)
+		return;
 
 	// allocate buffers
 	_buf_interleaved_f64 = new double[(size_t)(k_buf_frames * _channel_count)];
@@ -263,7 +268,7 @@ void FileReader::read_data_from_file(size_t frame_offset, size_t frame_count)
 	{
 		// handle tail, copy tail or zero
 		double* dst = _buf_interleaved_f64 + frame_offset * _channel_count;
-		for (int i = 0 ; i < k_buf_frames; ++i)
+		for (size_t i = 0 ; i < frame_count; ++i)
 		{
 			if (_tail_frame_index < k_buf_frames)
 				memcpy(dst, _buf_predicted_tail + _tail_frame_index * _channel_count, frame_size);
@@ -326,9 +331,17 @@ void FileReader::read_data_from_file(size_t frame_offset, size_t frame_count)
 
 	// copy last samples (half buffer) to tail (first half)
 	// read half the buffer to end up at the last read sample
+	// the history ends at (samples_offset + samples_read) and may wrap around the start
+	// of the (interleaved) buffer, so wrap by the buffer's size in samples (not a power of 2 in general)
 	int samples_to_copy = k_half * _channel_count;
+	int64_t buf_samples = (int64_t)k_buf_frames * _channel_count;
 	for (int i = 0; i < samples_to_copy; ++i)
-		_buf_predicted_tail[i] = _buf_interleaved_f64[(samples_read + i - samples_to_copy) & k_mask];
+	{
+		int64_t idx = ((int64_t)(samples_offset + samples_read) + i - samples_to_copy) % buf_samples;
+		if (idx < 0)
+			idx += buf_samples;
+		_buf_predicted_tail[i] = _buf_interleaved_f64[idx];
+	}
 
 	// predict each channel
 	// buf is half-way through the whole buffer
@@ -365,10 +378,6 @@ FileReader::~FileReader()
 {
 	delete _impl;
 	delete [] _buf_interleaved_f64;
-
-	if (_temp_buf_interleaved != nullptr)
-		delete[] _temp_buf_interleaved;
-
-	if (_buf_predicted_tail != nullptr)
-		delete[] _buf_predicted_tail;
+	delete [] _temp_buf_interleaved;
+	delete [] _buf_predicted_tail;
 }
