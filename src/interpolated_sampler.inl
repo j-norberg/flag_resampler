@@ -37,7 +37,7 @@ struct InterpolatedSampler : ISampleProducer
 		_read_index_frac_limit = sr;
 		_read_index_frac_limit_recip = 1.0 / (double)sr;
 
-		_channel_buffer.resize((size_t)_channel_count);
+		_channel_buffer.resize((size_t)_channel_count * k_half); // one half-buffer of interleaved input
 
 		_bufs = new Buf[(size_t)_channel_count];
 
@@ -70,13 +70,12 @@ struct InterpolatedSampler : ISampleProducer
 			return;
 		}
 
-		// de-interleave
+		// read a block (one virtual call) and de-interleave
+		_input->get_next(_channel_buffer.data(), k_half);
+		const double* src = _channel_buffer.data();
 		for (int i = 0; i < k_half; ++i)
-		{
-			_input->get_next(_channel_buffer.data(), 1);
 			for (size_t c = 0; c < (size_t)_channel_count; ++c)
-				_bufs[c]._b[ofs + i] = _channel_buffer[c];
-		}
+				_bufs[c]._b[ofs + i] = *src++;
 	}
 
 	int get_padding_frame_count() override
