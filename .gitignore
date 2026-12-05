@@ -11,3 +11,5 @@ vsProj/*.wav
 *.wav
 *.o
 *.exe
+*.user
+*.d
