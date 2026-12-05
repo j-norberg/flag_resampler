@@ -1,13 +1,20 @@
-# Override on the command line, e.g.  make ARCH=-march=native   or   make ARCH=
-CXX   = g++
-CC    = gcc
-ARCH ?= -march=native
+# Override on the command line, e.g.  make MARCH=-march=x86-64-v2   or   make MARCH=
+CXX    = g++
+CC     = gcc
+MARCH ?= -march=native
 
-COMMON   := -Wall -Wshadow -O3 $(ARCH) -MMD -MP
-CXXFLAGS := -std=c++17 $(COMMON)
-CFLAGS   := $(COMMON)
+# flags the build depends on are appended with override, so CXXFLAGS=... on the
+# command line adds to them instead of removing them
+CXXFLAGS ?= -Wall -Wshadow -O3
+CFLAGS   ?= -Wall -Wshadow -O3
+override CXXFLAGS += -std=c++17 $(MARCH) -MMD -MP
+override CFLAGS   += $(MARCH) -MMD -MP
 
-TARGET := flag_resampler
+# MinGW/MSYS2 g++ writes <name>.exe
+ifeq ($(OS),Windows_NT)
+EXE := .exe
+endif
+TARGET := flag_resampler$(EXE)
 OBJS   := main.o streamer.o writer.o file_reader.o pffft-double.o
 
 $(TARGET) : $(OBJS)
@@ -24,7 +31,7 @@ pffft-double.o: src/dep/pffft-double.c
 -include $(OBJS:.o=.d)
 
 clean:
-	-@rm -vf $(TARGET) $(TARGET).exe
+	-@rm -vf $(TARGET)
 	-@rm -vf *.o *.d
 
 .PHONY: clean
