@@ -16,6 +16,14 @@
 #define _USE_MATH_DEFINES 
 #include <math.h>
 
+#ifdef _WIN32
+#include <io.h>
+#define IS_TERMINAL(f) (_isatty(_fileno(f)) != 0)
+#else
+#include <unistd.h>
+#define IS_TERMINAL(f) (isatty(fileno(f)) != 0)
+#endif
+
 #include "streamer.h"
 
 #include "memory_reader.h"
@@ -98,8 +106,17 @@ EXAMPLES
   flag_resampler -i in.wav -o preview.wav -r 22050 -q 30
 )";
 
+// only draws when stderr is a terminal, and only when the percentage changed
 void put_progress(int pct)
 {
+	static const bool is_terminal = IS_TERMINAL(stderr);
+	static int last_pct = -1;
+
+	if (!is_terminal || pct == last_pct)
+		return;
+
+	last_pct = pct;
+
 	for (int i = 0; i < pct; ++i)
 		putc('>', stderr);
 	for (int i = pct; i < 100; ++i)
