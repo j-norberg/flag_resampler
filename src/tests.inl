@@ -64,14 +64,17 @@ static int run_tests()
 {
 	struct Case { int in_sr; int out_sr; int channels; };
 	const Case cases[] = {
-		{ 44100, 48000, 1 }, // rational 160/147
-		{ 48000, 44100, 2 }, // rational, stereo
+		{ 32000, 48000, 1 }, // rational 3/2 (upsample + trivial decimator)
+		{ 48000, 32000, 2 }, // rational 2/3
+		{ 44100, 22050, 1 }, // integer down 2x
 		{ 44100, 88200, 1 }, // integer up 2x
 		{ 32000, 96000, 2 }, // integer up 3x
 		{ 11025, 88200, 1 }, // integer up 8x (chain of two)
-		{ 96000, 48000, 2 }, // integer down
-		{ 96000, 44100, 1 }, // 147/320, needs the interpolating sampler
-		{ 44100, 96000, 2 },
+		{ 96000, 48000, 2 }, // integer down 2x, stereo
+		{ 44100, 48000, 1 }, // not rational enough: 32x then the interpolating sampler
+		{ 48000, 44100, 2 }, // interpolating sampler, stereo
+		{ 96000, 44100, 1 }, // interpolating sampler
+		{ 44100, 96000, 2 }, // interpolating sampler
 	};
 
 	const double threshold_db = -90.0;
