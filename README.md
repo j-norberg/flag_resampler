@@ -62,7 +62,9 @@ flag_resampler.exe --input infile.wav --output outfile.wav --sample_rate 44100 -
 
 --overwrite replace the output file if it already exists (otherwise the program refuses)
 
--h / --help prints the usage text, --version prints the version
+-h / --help prints the usage text, -v / --version prints the version
+
+-t / --test runs the built-in self tests (in-memory sine conversions checked against the ideal result). Exits 0 if all pass, 4 if any fail.
 
 Progress and diagnostics go to stderr, stdout gets a single line of json when done.
 Exit codes: 0 ok, 1 bad arguments, 2 cannot read input, 3 cannot write output, 4 internal error.

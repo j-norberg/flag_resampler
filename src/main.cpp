@@ -58,7 +58,7 @@ Channel count is preserved. Metadata chunks are dropped.
 
 USAGE
   flag_resampler -i <input> -o <output> -r <rate> [-f <format>] [-q <percent>] [--overwrite]
-  flag_resampler --help | --version
+  flag_resampler --help | --version | --test
 
 REQUIRED
   -i, --input <path>        WAV (PCM 8/16/24/32-bit, float 32/64) or FLAC (any bit depth).
@@ -79,7 +79,10 @@ OPTIONAL
                             Lower is faster, with a wider transition band. Has no effect on
                             output size.
   -h, --help                Print this text to stdout and exit 0.
-      --version             Print "flag_resampler )" FLAG_VERSION R"(" to stdout and exit 0.
+  -v, --version             Print "flag_resampler )" FLAG_VERSION R"(" to stdout and exit 0.
+  -t, --test                Run the built-in self tests (resamples sines in memory and checks
+                            the error against the ideal result). Progress goes to stderr;
+                            exits 0 if all pass, 4 if any fail. No other flags are needed.
 
 OUTPUT
   Progress and diagnostics go to stderr.
