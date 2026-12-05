@@ -244,6 +244,13 @@ int main(int argc, const char** argv)
 {
 	Options s = get_options(argc, argv);
 
+	if (s.bad_args)
+	{
+		// the message was already printed to stderr
+		fputs("try --help for usage\n", stderr);
+		return ExitBadArgs;
+	}
+
 	if (s.test)
 	{
 		return run_tests() == 0 ? ExitSuccess : ExitError;
@@ -260,13 +267,6 @@ int main(int argc, const char** argv)
 		puts(VERSION_STRING);
 		puts(USAGE_STRING);
 		return ExitSuccess;
-	}
-
-	if (s.bad_args)
-	{
-		// the message was already printed to stderr
-		fputs("try --help for usage\n", stderr);
-		return ExitBadArgs;
 	}
 
 	if (s.out_sr == 0)
