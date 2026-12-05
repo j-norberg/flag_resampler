@@ -521,7 +521,7 @@ ISampleProducer* make_upsampler_chain(int up, double bw, ISampleProducer* input,
 #if 1
 	// special case 1,2,3
 	if (up < 4)
-		return make_integer_upsampler(1, bw, input, quality_percentage);
+		return make_integer_upsampler(up, bw, input, quality_percentage);
 
 	// try split in 2
 	int factors[] = { 2,3,5,7 };
