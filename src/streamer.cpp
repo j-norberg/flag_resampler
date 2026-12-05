@@ -444,10 +444,19 @@ ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* inpu
 	int filter_2_len = filter_1_len * 2 - 1;
 
 	// create kernel in a temp-location
+	// How large a transform is worth it? Overlap-save wastes (filter_len) of every transform, so a
+	// transform 4x the filter length wastes less than 3x (measured ~7% faster for the 2K filter).
+	// Very large transforms stop paying off (cache), so those keep the old 3x.
+	const int k_max_bits_for_4x = 17;
 	int bits = 6;
-	int desired_transform_len = filter_2_len * 3; // fixme how much larger do we need?
-	while ((1 << bits) < desired_transform_len)
+	while ((1 << bits) < filter_2_len * 4)
 		++bits;
+	if (bits > k_max_bits_for_4x)
+	{
+		bits = 6;
+		while ((1 << bits) < filter_2_len * 3)
+			++bits;
+	}
 	int transform_len = 1 << bits;
 
 	int inbuf_len = transform_len - filter_2_len;
