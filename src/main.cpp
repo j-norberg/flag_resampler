@@ -89,7 +89,7 @@ OUTPUT
   stdout gets a single line of json:
     {"input_rate":44100,"output_rate":48000,"channels":2,"frames_in":1323000,"frames_out":1440000,"format":"f32"}
 
-  Clipping: integer formats clamp samples above 0 dBFS; float formats never clamp.
+  Clipping: integer formats clamp samples beyond full scale (above 0 dBFS in either polarity); float formats never clamp.
 
 EXIT CODES
   0  success
@@ -203,7 +203,7 @@ ExitCode perform_conversion(const std::string& out_file, int out_sr, int quality
 
 	streamer.reset(); // deletes their input
 
-	printf(R"({"input_rate":%d,"output_rate":%d,"channels":%d,"frames_in":%lld,"frames_out":%lld,"format":"%s"})",
+	printf(R"({"input_rate":%d,"output_rate":%d,"channels":%d,"frames_in":%lld,"frames_out":%lld,"format":"%s"})" "\n",
 		in_sample_rate,
 		out_sr,
 		in_channel_count,

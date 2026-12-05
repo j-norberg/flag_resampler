@@ -79,7 +79,7 @@ Progress and diagnostics go to stderr. stdout gets a single line of json:
 {"input_rate":44100,"output_rate":48000,"channels":2,"frames_in":1323000,"frames_out":1440000,"format":"f32"}
 ```
 
-Clipping: integer formats clamp samples above 0 dBFS; float formats never clamp.
+Clipping: integer formats clamp samples beyond full scale (above 0 dBFS in either polarity); float formats never clamp.
 
 #### Exit codes ####
 
