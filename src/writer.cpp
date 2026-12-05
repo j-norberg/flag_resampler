@@ -22,13 +22,12 @@ enum { k_writer_buf_frames = 128 * 1024 };
 struct WhiteNoise
 {
 	static const int WN_RM = 0x7fff;
-	long int next = 1;
+	uint32_t next = 1; // unsigned: well defined wrap-around and the same on all platforms
 
 	int next_int()
 	{
-		next = next * 1103515245 + 12345;
-		uint32_t v = (uint32_t)(next >> 16);
-		v &= WN_RM;
+		next = next * 1103515245u + 12345u;
+		uint32_t v = (next >> 16) & (uint32_t)WN_RM;
 		return (int)v;
 	}
 
@@ -140,7 +139,8 @@ uint32_t FormatToWavFormat(Writer::OutFormat fmt)
 	return 0;
 }
 
-double* allocate_dither_noise(Writer::OutFormat fmt, int64_t frame_count)
+// sample_count = frames * channels, every sample (also across channels) gets its own noise value
+double* allocate_dither_noise(Writer::OutFormat fmt, int64_t sample_count)
 {
 	double* dest = nullptr;
 	WhiteNoise wn;
@@ -167,8 +167,8 @@ double* allocate_dither_noise(Writer::OutFormat fmt, int64_t frame_count)
 
 	// fixme, little optional notch around 4k? and a shelf at 10k?
 
-	dest = new double[(size_t)frame_count];
-	for (int64_t i = 0; i < frame_count; ++i)
+	dest = new double[(size_t)sample_count];
+	for (int64_t i = 0; i < sample_count; ++i)
 	{
 		dest[i] = (double)wn.next_triangle() * recip;
 	}
@@ -236,7 +236,9 @@ Writer::Writer(const char* file_name, int64_t total_frame_count, ISampleProducer
 		break;
 	}
 
-	_buf_dither_noise = allocate_dither_noise(fmt, k_writer_buf_frames);
+	// independent noise for each channel (correlated dither between channels is not wanted)
+	_dither_noise_count = (int64_t)k_writer_buf_frames * channel_count;
+	_buf_dither_noise = allocate_dither_noise(fmt, _dither_noise_count);
 }
 
 Writer::~Writer()
@@ -315,9 +317,9 @@ bool Writer::update()
 			uint8_t* dest_char = _buf_interleaved_quantized;
 			for (int64_t fi = 0; fi < frame_count; ++fi)
 			{
-				double dn = _buf_dither_noise[fi];
 				for (int c = 0; c < channel_count; ++c)
 				{
+					double dn = next_dither(read_index);
 					int32_t q = clamp_24(_buf_interleaved_f64[read_index] + dn);
 					write_24(dest_char, q);
 					dest_char += 3;
@@ -334,9 +336,9 @@ bool Writer::update()
 			int64_t index = 0;
 			for (int64_t fi = 0; fi < frame_count; ++fi)
 			{
-				double dn = _buf_dither_noise[fi];
 				for (int c = 0; c < channel_count; ++c)
 				{
+					double dn = next_dither(index);
 					dest[index] = clamp_short(_buf_interleaved_f64[index] + dn);
 					++index;
 				}
@@ -349,6 +351,10 @@ bool Writer::update()
 		return false;
 		break;
 	}
+
+	// move the start of the noise-buffer so the noise does not repeat every block
+	if (_buf_dither_noise != nullptr)
+		_dither_pos = (_dither_pos + (int64_t)frame_count * channel_count + 7919) % _dither_noise_count;
 
 	// write buffer
 	drwav_uint64 expected = (drwav_uint64)(frame_count * channel_count);

@@ -35,6 +35,17 @@ private:
 	
 	// for quantization (used for 16 and 24 bit)
 	double* _buf_dither_noise = nullptr;
+	int64_t _dither_noise_count = 0;	// samples (frames * channels) in the noise-buffer
+	int64_t _dither_pos = 0;			// where in the noise-buffer this block starts
+
+	// noise for the sample at block-relative index (interleaved)
+	double next_dither(int64_t sample_index) const
+	{
+		int64_t i = _dither_pos + sample_index;
+		if (i >= _dither_noise_count)
+			i -= _dither_noise_count;
+		return _buf_dither_noise[i];
+	}
 
 	// need to quantize from double to float too, but apply no dither noise
 	uint8_t* _buf_interleaved_quantized = nullptr;
