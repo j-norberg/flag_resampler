@@ -412,7 +412,96 @@ void create_filter_self_convolved(double* out_kernel_buffer, int len1, int trans
 // 22 -> 4M
 // 23 -> 8M
 
-ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* input, int quality_percentage, int limit = 100000)
+// The interpolating sampler (6-point, 5th order polynomial on a 32x oversampled signal) is not
+// flat: its gain droops with the square of the frequency (-0.01 dB at 15 kHz for a 44.1 kHz input,
+// -0.02 dB at 20 kHz). The droop is the same at every fractional position, so a fixed correction
+// is enough. It is folded into the kernel of the last upsampler in front of the interpolator,
+// which costs nothing at run time.
+//
+// The frequency axis is the 32x grid, where the input Nyquist is always pi/32 whatever the input
+// sample rate is, so one correction fits all rates.
+//
+// Designs a symmetric 5-tap correction c[0] + c[1]*(z + 1/z) + c[2]*(z^2 + 1/z^2) with DC gain 1
+// whose response is the inverse of the interpolator's gain, least squares over 0..pi/32.
+void design_interpolator_compensation(double c[3])
+{
+	const int k_phases = 32;	// fractional positions averaged
+	const int k_freqs = 64;
+	const double w_max = M_PI / 32.0;
+
+	// impulse responses h[phase][j] of the interpolator (it is linear in the six input samples)
+	double h[k_phases][6];
+	for (int p = 0; p < k_phases; ++p)
+	{
+		double frac = (double)p / (double)k_phases;
+		for (int j = 0; j < 6; ++j)
+		{
+			double buf[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+			buf[j] = 1.0;
+			h[p][j] = sample_32x_6p_5z(buf, 7, 0, frac);
+		}
+	}
+
+	// least squares: minimise sum (1 + a1*f1(w) + a2*f2(w) - G(w))^2 with f_k = 2*(cos(k*w) - 1)
+	double m11 = 0, m12 = 0, m22 = 0, r1 = 0, r2 = 0;
+	for (int i = 1; i <= k_freqs; ++i)
+	{
+		double w = w_max * (double)i / (double)k_freqs;
+
+		// gain of the interpolator at w, averaged over the fractional positions
+		// a sine at w gives sum_j h_j(t) e^(i*w*j), the ideal result is e^(i*w*(2+t))
+		double gain = 0;
+		for (int p = 0; p < k_phases; ++p)
+		{
+			double t = (double)p / (double)k_phases;
+			double re = 0, im = 0;
+			for (int j = 0; j < 6; ++j)
+			{
+				double ph = w * ((double)j - 2.0 - t);
+				re += h[p][j] * cos(ph);
+				im += h[p][j] * sin(ph);
+			}
+			gain += sqrt(re * re + im * im);
+		}
+		gain /= (double)k_phases;
+
+		double target = 1.0 / gain - 1.0;
+		double f1 = 2.0 * (cos(w) - 1.0);
+		double f2 = 2.0 * (cos(2.0 * w) - 1.0);
+		m11 += f1 * f1; m12 += f1 * f2; m22 += f2 * f2;
+		r1 += f1 * target; r2 += f2 * target;
+	}
+
+	double det = m11 * m22 - m12 * m12;
+	double a1 = (r1 * m22 - r2 * m12) / det;
+	double a2 = (m11 * r2 - m12 * r1) / det;
+
+	c[1] = a1;
+	c[2] = a2;
+	c[0] = 1.0 - 2.0 * (a1 + a2);
+}
+
+// convolve the kernel (in place) with the symmetric 5-tap filter, the few taps that would
+// fall outside the kernel are dropped (the kernel is practically zero there)
+void apply_compensation_to_kernel(double* kernel, int len, const double c[3])
+{
+	std::vector<double> src(kernel, kernel + len);
+	for (int i = 0; i < len; ++i)
+	{
+		double v = c[0] * src[(size_t)i];
+		for (int k = 1; k <= 2; ++k)
+		{
+			if (i - k >= 0)
+				v += c[k] * src[(size_t)(i - k)];
+			if (i + k < len)
+				v += c[k] * src[(size_t)(i + k)];
+		}
+		kernel[i] = v;
+	}
+}
+
+// compensate_interpolator: this is the last stage in front of an InterpolatedSampler
+ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* input, int quality_percentage, int limit = 100000, bool compensate_interpolator = false)
 {
 	if (quality_percentage < 1)
 		fputs("ERROR\n", stderr);
@@ -467,7 +556,14 @@ ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* inpu
 	double* filter_kernel = (double*)pffftd_aligned_malloc(transform_len * sizeof(double)); // filter_kernel is only used in init
 	memset(filter_kernel, 0, transform_len * sizeof(double));
 	create_filter_self_convolved(filter_kernel, filter_1_len, transform_len, bw, up);
-	
+
+	if (compensate_interpolator)
+	{
+		double c[3];
+		design_interpolator_compensation(c);
+		apply_compensation_to_kernel(filter_kernel, filter_2_len, c);
+	}
+
 	normalize_filter(filter_kernel, filter_2_len, up);
 	
 	// if up is large, might be better off doing
@@ -516,22 +612,22 @@ ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* inpu
 
 
 
-ISampleProducer* make_upsampler_pair(int up1, int up2, double bw, ISampleProducer* input, int quality_percentage)
+ISampleProducer* make_upsampler_pair(int up1, int up2, double bw, ISampleProducer* input, int quality_percentage, bool compensate_interpolator)
 {
 	fprintf(stderr, "Up-pair of %dx(HQ) and %dx\n", up1, up2);
 	int limit = 600;
 	if (quality_percentage < 90)
 		limit = 80;
 
-	return make_integer_upsampler(up2, 0.75, make_integer_upsampler(up1, bw, input, quality_percentage), quality_percentage, limit);
+	return make_integer_upsampler(up2, 0.75, make_integer_upsampler(up1, bw, input, quality_percentage), quality_percentage, limit, compensate_interpolator);
 }
 
-ISampleProducer* make_upsampler_chain(int up, double bw, ISampleProducer* input, int quality_percentage)
+ISampleProducer* make_upsampler_chain(int up, double bw, ISampleProducer* input, int quality_percentage, bool compensate_interpolator = false)
 {
 #if 1
 	// special case 1,2,3
 	if (up < 4)
-		return make_integer_upsampler(up, bw, input, quality_percentage);
+		return make_integer_upsampler(up, bw, input, quality_percentage, 100000, compensate_interpolator);
 
 	// try split in 2
 	int factors[] = { 2,3,5,7 };
@@ -544,12 +640,12 @@ ISampleProducer* make_upsampler_chain(int up, double bw, ISampleProducer* input,
 			break;
 
 		if ((up % f) == 0)
-			return make_upsampler_pair(f, up / f, bw, input, quality_percentage);
+			return make_upsampler_pair(f, up / f, bw, input, quality_percentage, compensate_interpolator);
 	}
 #endif
 
 	// need to use HQ for whole thing
-	return make_integer_upsampler(up, bw, input, quality_percentage);
+	return make_integer_upsampler(up, bw, input, quality_percentage, 100000, compensate_interpolator);
 }
 
 ISampleProducer* streamer_factory(ISampleProducer* input, int sr_out, int quality_percentage)
@@ -590,7 +686,7 @@ ISampleProducer* streamer_factory(ISampleProducer* input, int sr_out, int qualit
 
 	// interpolated
 	fprintf(stderr, "Not rational enough: %d / %d (will go through 32x)\n", sr_out, sr_in);
-	return new InterpolatedSampler(sr_out, make_upsampler_chain(32, bw, input, quality_percentage));
+	return new InterpolatedSampler(sr_out, make_upsampler_chain(32, bw, input, quality_percentage, true));
 }
 
 

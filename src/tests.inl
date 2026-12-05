@@ -14,7 +14,7 @@
 struct SineMeasurement
 {
 	double gain_db = 0;		// worst over channels (largest magnitude)
-	double timing = 0;		// worst over channels, in output samples (largest magnitude)
+	double timing = 0;		// worst over channels, in output samples (largest magnitude), positive = output is early
 	double residual_db = -400;	// worst over channels
 	bool ok = false;		// false if the converter could not be created
 };
