@@ -46,6 +46,8 @@ use like this:
 
 flag_resampler.exe -i infile.wav -o outfile.wav -r 44100 -f [16, 24, f32, f64]
 
+(-r is required)
+
 or:
 
 flag_resampler.exe --input infile.wav --output outfile.wav --sample_rate 44100 --format [16, 24, f32, f64]
@@ -54,9 +56,16 @@ flag_resampler.exe --input infile.wav --output outfile.wav --sample_rate 44100 -
 
 -o / --output is followed by a path to wave file that will write to
 
--r / --sample_rate followed by desired sample rate (for instance 44100, 48000, 96000, 192000)
+-r / --sample_rate followed by desired sample rate (8000 - 768000, for instance 44100, 48000, 96000, 192000)
 
--q / --quality followed by a percentage (default is 100)
+-q / --quality followed by a percentage, 1 - 100 (default is 100)
+
+--overwrite replace the output file if it already exists (otherwise the program refuses)
+
+-h / --help prints the usage text, --version prints the version
+
+Progress and diagnostics go to stderr, stdout gets a single line of json when done.
+Exit codes: 0 ok, 1 bad arguments, 2 cannot read input, 3 cannot write output, 4 internal error.
 
 -f / --format are one of these:
 
