@@ -83,7 +83,7 @@ EXIT CODES
   0  success
   1  bad arguments (message names the offending flag)
   2  cannot read input / unsupported input format
-  3  cannot write output (permission, disk full)
+  3  cannot write output (exists without --overwrite, permission, disk full)
   4  internal error
 
 EXAMPLES
@@ -264,6 +264,12 @@ int main(int argc, const char** argv)
 	{
 		// the message was already printed to stderr
 		fputs("try --help for usage\n", stderr);
+		return ExitBadArgs;
+	}
+
+	if (s.out_sr == 0)
+	{
+		fputs("error: missing target sample rate (-r)\n", stderr);
 		return ExitBadArgs;
 	}
 

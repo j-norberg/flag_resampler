@@ -11,7 +11,7 @@ struct Options
 	int quality = 100;
 	Writer::OutFormat format = Writer::eFmtFloat;
 
-	int out_sr = 44100;
+	int out_sr = 0; // required (-r)
 };
 
 // returns nullptr (after printing error_msg to stderr) if the flag has no value
