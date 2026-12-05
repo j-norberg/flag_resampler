@@ -217,25 +217,7 @@ std::vector<double> generate_sine_sweep(
 	return sweep;
 }
 
-void run_tests()
-{
-	fputs("run tests", stderr); fflush(stdout);
-
-	// generate sweep at 96k, 44k1
-	std::vector<double> v0 = generate_sine_sweep(20,48000,60, 96000);
-
-	// check performance doing 96k->44k1
-	MemoryReader* reader = new MemoryReader(v0, 96000, 1);
-	bool is_flac = false;
-	int64_t in_frame_count = reader->get_frame_count();
-	ExitCode ok = perform_conversion("test.wav", 44100, 100, Writer::eFmtFloat, reader, in_frame_count, is_flac);
-
-	// compare
-
-//	std::vector<double> v1 = generate_sine_sweep(20, 48000, 60, 44100); // will alias, fade out as post-processing
-
-	fputs("done", stderr); fflush(stdout);
-}
+#include "tests.inl"
 
 // fixme maybe other tools, like generate sweeps?
 int main(int argc, const char** argv)
@@ -244,8 +226,7 @@ int main(int argc, const char** argv)
 
 	if (s.test)
 	{
-		run_tests();
-		return ExitSuccess; // maybe -1 is tests fail
+		return run_tests() == 0 ? ExitSuccess : ExitError;
 	}
 
 	if (s.show_version)
