@@ -458,14 +458,6 @@ ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* inpu
 	memset(filter_kernel, 0, transform_len * sizeof(double));
 	create_filter_self_convolved(filter_kernel, filter_1_len, transform_len, bw, up);
 	
-	//
-//	if (up < 3)
-//	{
-		// only first
-//		simple_wav_write_mono_f64("kernel_self_convolved_t.wav", filter_kernel, transform_len);
-//		simple_wav_write_mono_f64("kernel_self_convolved.wav", filter_kernel, filter_2_len);
-//	}
-	
 	normalize_filter(filter_kernel, filter_2_len, up);
 	
 	// if up is large, might be better off doing

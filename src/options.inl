@@ -114,14 +114,16 @@ Options get_options(int argc, const char** argv)
 	Options o;
 
 	for (int i = 1; i < argc; ++i)
+	{
 		if (!handle_flag(o, argc, argv, i))
 		{
 			o.out_file.clear(); // make invalid
 			break;
 		}
+	}
 
 	// when do we need to show usage?
-//	if (!o.test)
+	if (!o.test)
 	{
 		if (o.in_file.empty() || o.out_file.empty())
 			o.show_usage = true;

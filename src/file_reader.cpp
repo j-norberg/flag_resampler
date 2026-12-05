@@ -117,7 +117,6 @@ void predict(BufWriter& predicted, BufReader& history, int fill_count, int histo
 		fabs(history.read(2)) < limit
 		)
 	{
-//		puts("Linear prediction");
 		double slope = history.read(0) - history.read(1);
 
 		double v = history.read(0);
@@ -131,8 +130,6 @@ void predict(BufWriter& predicted, BufReader& history, int fill_count, int histo
 		}
 		return;
 	}
-
-//	puts("Autocorrelation");
 
 	// try autocorrelation?
 	// look at 4 samples care about the slopes a lot and the avg value a little
@@ -174,22 +171,6 @@ void predict(BufWriter& predicted, BufReader& history, int fill_count, int histo
 		if (read_i < 0)
 			read_i = best_ind - 1;
 	}
-}
-
-void check_all(double* /* buf */, int /* count */)
-{
-#if false
-	for (int i = 0; i < count; ++i)
-	{
-		double v = buf[i];
-
-		// simple check
-		if (v > 4.0)
-			puts("bad hi");
-		if (v < -4.0)
-			puts("bad lo");
-	}
-#endif
 }
 
 FileReader::FileReader(const char* file_name)
@@ -235,14 +216,8 @@ FileReader::FileReader(const char* file_name)
 	memset(_buf_interleaved_f64, 0, k_buf_frames * _channel_count * sizeof(double));
 	memset(_temp_buf_interleaved, 0, k_buf_frames * _channel_count * sizeof(float));
 	
-	// check whole buffer
-	check_all(_buf_interleaved_f64, k_buf_frames * _channel_count);
-
 	// fill half of buffer and 
 	read_data_from_file(k_half, k_half);
-
-	// check whole buffer
-	check_all(_buf_interleaved_f64, k_buf_frames * _channel_count);
 
 	// predict each channel
 	// buf is half-way through the whole buffer
@@ -253,10 +228,6 @@ FileReader::FileReader(const char* file_name)
 		BufReader r(buf + i, _channel_count);
 		predict(w, r, k_half, k_half);
 	}
-
-	// check whole buffer
-	check_all(_buf_interleaved_f64, k_buf_frames * _channel_count);
-
 }
 
 
@@ -302,9 +273,6 @@ void FileReader::read_data_from_file(size_t frame_offset, size_t frame_count)
 			++_tail_frame_index;
 		}
 
-		// check both buffers
-		check_all(_buf_predicted_tail, k_buf_frames * _channel_count);
-		check_all(_buf_interleaved_f64, k_buf_frames * _channel_count);
 		return;
 	}
 
@@ -349,9 +317,6 @@ void FileReader::read_data_from_file(size_t frame_offset, size_t frame_count)
 		puts("did not expect to get here");
 	}
 
-	// check whole buffer
-	check_all(_buf_interleaved_f64, k_buf_frames * _channel_count);
-
 	// filled buffer, good, nothing more to do
 	if (samples_read == samples_to_read)
 		return;
@@ -392,9 +357,6 @@ void FileReader::read_data_from_file(size_t frame_offset, size_t frame_count)
 			dst += _channel_count;
 		}
 	}
-
-	// double check tail
-	check_all(_buf_predicted_tail, k_buf_frames * _channel_count);
 
 }
 

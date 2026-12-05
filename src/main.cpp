@@ -25,42 +25,96 @@
 #include "options.inl"
 #include "timer.inl"
 
+enum ExitCode {
+	ExitSuccess   = 0, // success
+	ExitBadArgs   = 1, // bad arguments(message names the offending flag)
+	ExitBadInput  = 2, // cannot read input / unsupported input format
+	ExitBadOutput = 3, //  cannot write output(exists without --overwrite, permission, disk full)
+	ExitError     = 4  // internal error
+};
 
 // some constants
-const char* VERSION_STRING = "FLAG Sample Rate Converter (flag_resampler) version 0.88";
+const char* VERSION_STRING = "flag_resampler 0.88";
 
 const char* USAGE_STRING =
-R"(---------------------------
-use like this:
+R"(
+FLAG Sample Rate Converter (flagaudio.com)
 
-flag_resampler.exe -i infile.wav -o outfile.wav -r 44100 -f [16, 24, f32, f64]
+Converts the sample rate of one audio file. Reads WAV or FLAC, writes WAV.
+Channel count is preserved. Metadata chunks are dropped.
 
-or:
+USAGE
+  flag_resampler -i <input> -o <output> -r <rate> [-f <format>] [-q <percent>] [--overwrite]
+  flag_resampler --help | --version
 
-flag_resampler.exe --input infile.wav --output outfile.wav --sample_rate 44100 --format [16, 24, f32, f64]
+REQUIRED
+  -i, --input <path>        WAV (PCM 8/16/24/32-bit, float 32/64) or FLAC (any bit depth).
+                            Use "-" to read from stdin. ‹if supported›
+  -o, --output <path>       Output WAV path. Fails if the file exists unless --overwrite is given.
+  -r, --sample_rate <hz>    Target rate, integer 8000–768000. Any value works; it isn't limited
+                            to the common ones (44100, 48000, 88200, 96000, 176400, 192000).
+                            If it equals the input rate, the audio is copied with only format
+                            conversion.
 
--i / --input is followed by a path to wave/flac file
--o / --output is followed by a path to wave file that will write to
--r / --sample_rate followed by desired sample rate (for instance 44100, 48000, 96000, 192000)
--q / --quality followed by a percentage (default is 100)
--f / --format are one of these:
-16 = 16 bit dithered (useful for CD)
-24 = 24 bit dithered (useful for DVD/Blu-ray)
-f32 = 32 bit IEEE float (this is the default)
-f64 = 64 bit IEEE float (this is the best quality)
+OPTIONAL
+  -f, --format <fmt>        Output sample format (default: f32). Write exactly one value, no brackets.
+                              16   16-bit int, TPDF dithered
+                              24   24-bit int, TPDF dithered
+                              f32  32-bit IEEE float, no dither
+                              f64  64-bit IEEE float, no dither
+  -q, --quality <1-100>     Filter length as a percent of maximum (default: 100).
+                            Lower is faster, with a wider transition band. Has no effect on
+                            output size.
+  -h, --help                Print this text to stdout and exit 0.
+      --version             Print "flag_resampler 0.88" to stdout and exit 0.
+
+OUTPUT
+  Progress and diagnostics go to stderr.
+  stdout gets a single line of json:
+    {"input_rate":44100,"output_rate":48000,"channels":2,"frames_in":1323000,"frames_out":1440000,"format":"f32"}
+
+  Clipping: integer formats clamp samples above 0 dBFS; float formats never clamp.
+
+EXIT CODES
+  0  success
+  1  bad arguments (message names the offending flag)
+  2  cannot read input / unsupported input format
+  3  cannot write output (permission, disk full)
+  4  internal error
+
+EXAMPLES
+  # CD master from a 96 kHz FLAC
+  flag_resampler -i master.flac -o cd.wav -r 44100 -f 16
+
+  # Game audio to 48 kHz float
+  flag_resampler -i sfx_44k.wav -o sfx_48k.wav -r 48000
+
+  # Fast preview at low quality
+  flag_resampler -i in.wav -o preview.wav -r 22050 -q 30
 )";
 
 void put_progress(int pct)
 {
 	for (int i = 0; i < pct; ++i)
-		putchar('>');
+		putc('>', stderr);
 	for (int i = pct; i < 100; ++i)
-		putchar('.');
-	putchar('\r');
-	fflush(stdout);
+		putc('.', stderr);
+	putc('\r', stderr);
+	fflush(stderr);
 }
 
-bool perform_conversion(const std::string& out_file, int out_sr, int quality, Writer::OutFormat format, ISampleProducer* reader, int64_t in_frame_count, bool is_flac)
+const char* OutFormatToString(Writer::OutFormat format)
+{
+	switch (format)
+	{
+		case Writer::eFmtDouble: return "f64";
+		case Writer::eFmtFloat: return "f32";
+		case Writer::eFmtInt24Dithered: return "24";
+		case Writer::eFmtInt16Dithered: return "16";
+	}
+}
+
+ExitCode perform_conversion(const std::string& out_file, int out_sr, int quality, Writer::OutFormat format, ISampleProducer* reader, int64_t in_frame_count, bool is_flac)
 {
 	// time the whole thing, setup and all
 	Timer t1;
@@ -68,21 +122,16 @@ bool perform_conversion(const std::string& out_file, int out_sr, int quality, Wr
 
 	int in_channel_count = reader->get_channel_count();
 	int in_sample_rate = reader->get_sample_rate();
-	double in_seconds = (double)in_frame_count / (double)in_sample_rate;
-
-	printf("INPUT: channel-count=%d, rate=%d, frames=%lld (%.3fs) (flac=%d)\n", in_channel_count, in_sample_rate, in_frame_count, in_seconds, is_flac ? 1 : 0);
 
 	// calculate out-file samples, round to closest
 	int64_t out_frame_count = (out_sr * in_frame_count + (in_sample_rate / 2)) / in_sample_rate;
-
-	printf("OUTPUT: rate=%d, frames=%lld\n", out_sr, out_frame_count);
 
 	ISampleProducer* streamer = nullptr;
 
 	// check special case
 	if (in_sample_rate == out_sr)
 	{
-		puts("note: sample-rates same, will still output file");
+		fputs("note: sample-rates same, will still output file", stderr);
 		streamer = reader;
 	}
 	else
@@ -94,8 +143,8 @@ bool perform_conversion(const std::string& out_file, int out_sr, int quality, Wr
 	if (streamer == nullptr)
 	{
 		// issue?
-		puts("error: can not create converter?");
-		return 0;
+		fputs("error: can not create converter?", stderr);
+		return ExitError;
 	}
 
 	Writer writer(out_file.c_str(), out_frame_count, streamer, format);
@@ -108,13 +157,22 @@ bool perform_conversion(const std::string& out_file, int out_sr, int quality, Wr
 	put_progress(100);
 
 	if (elapsed1 > 1000.0f)
-		printf("\nConversion Done in %f s \n", elapsed1 / 1000.0f);
+		fprintf(stderr, "\nConversion Done in %f s \n", elapsed1 / 1000.0f);
 	else
-		printf("\nConversion Done in %f ms \n", elapsed1);
+		fprintf(stderr, "\nConversion Done in %f ms \n", elapsed1);
 
 	delete streamer; // deletes their input
 
-	return true;
+	printf(R"({"input_rate":%d,"output_rate":%d,"channels":%d,"frames_in":%lld,"frames_out":%lld,"format":"%s"})",
+		in_sample_rate,
+		out_sr,
+		in_channel_count,
+		in_frame_count,
+		out_frame_count,
+		OutFormatToString(format)
+	);
+
+	return ExitSuccess;
 }
 
 std::vector<double> generate_sine_sweep(
@@ -141,7 +199,7 @@ std::vector<double> generate_sine_sweep(
 
 void run_tests()
 {
-	puts("run tests"); fflush(stdout);
+	fputs("run tests", stderr); fflush(stdout);
 
 	// generate sweep at 96k, 44k1
 	std::vector<double> v0 = generate_sine_sweep(20,48000,60, 96000);
@@ -150,13 +208,13 @@ void run_tests()
 	MemoryReader* reader = new MemoryReader(v0, 96000, 1);
 	bool is_flac = false;
 	int64_t in_frame_count = reader->get_frame_count();
-	bool ok = perform_conversion("test.wav", 44100, 100, Writer::eFmtFloat, reader, in_frame_count, is_flac);
+	ExitCode ok = perform_conversion("test.wav", 44100, 100, Writer::eFmtFloat, reader, in_frame_count, is_flac);
 
 	// compare
 
 //	std::vector<double> v1 = generate_sine_sweep(20, 48000, 60, 44100); // will alias, fade out as post-processing
 
-	puts("done"); fflush(stdout);
+	fputs("done", stderr); fflush(stdout);
 }
 
 // fixme maybe other tools, like generate sweeps?
@@ -167,40 +225,34 @@ int main(int argc, const char** argv)
 	if (s.test)
 	{
 		run_tests();
-		return 0;
+		return ExitSuccess; // maybe -1 is tests fail
 	}
 
-	if (s.show_version || s.show_usage)
+	if (s.show_version)
 	{
 		puts(VERSION_STRING);
+		return ExitSuccess;
 	}
 
 	if (s.show_usage)
 	{
+		puts(VERSION_STRING);
 		puts(USAGE_STRING);
+		return ExitSuccess;
 	}
-
-#if 0
-	if (s.test)
-	{
-		// just run tests
-		run_tests();
-		return 0;
-	}
-#endif
 
 	if (s.out_sr < 1)
 	{
 		// error about bad sample-rate
-		puts("bad sample rate");
-		return -1;
+		puts("bad sample rate (must be > 0)");
+		return ExitBadArgs;
 	}
 
 	if (s.quality < 1)
 	{
 		// error about bad quality
-		puts("bad quality");
-		return -1;
+		puts("bad quality (must be > 0)");
+		return ExitBadArgs;
 	}
 
 
@@ -208,7 +260,8 @@ int main(int argc, const char** argv)
 	if (s.out_file.empty())
 	{
 		// error about missing output
-		return -1;
+		puts("bad output file name");
+		return ExitBadArgs;
 	}
 
 	// check input file
@@ -217,10 +270,9 @@ int main(int argc, const char** argv)
 	{
 		printf("can not open file %s\n", s.in_file.c_str());
 		// can not read file
-		return -1;
+		return ExitBadInput;
 	}
 
-	perform_conversion(s.out_file, s.out_sr, s.quality, s.format, reader, reader->get_frame_count(), reader->is_flac());
-
-	return 0;
+	ExitCode code = perform_conversion(s.out_file, s.out_sr, s.quality, s.format, reader, reader->get_frame_count(), reader->is_flac());
+	return code;
 }
