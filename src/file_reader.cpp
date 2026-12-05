@@ -92,6 +92,15 @@ struct ACValue
 
 
 
+// tuning constants for predict()
+namespace predict_tuning
+{
+	const double k_quiet_limit = 9.0 / 65000.0;	// "very quiet" = a few LSBs of a 16-bit file
+	const double k_slope_decay = 0.95;			// limits the slope severely
+	const double k_pull_to_zero = 0.3;			// aim slowly toward 0 (allows oscillation)
+	const double k_value_decay = 0.9;			// clamp the value (pull to 0)
+}
+
 // fill_count = how many samples need to be filled (starting at 0), counting into future
 // history_count = how many samples of history we have (starting at 0) counting to the past
 void predict(BufWriter& predicted, BufReader& history, int fill_count, int history_count)
@@ -108,7 +117,7 @@ void predict(BufWriter& predicted, BufReader& history, int fill_count, int histo
 #endif
 
 	// limit based on a small value on a cd
-	double limit = 9.0 / 65000.0;
+	double limit = predict_tuning::k_quiet_limit;
 
 	// if 3 last very quiet, do linear
 	if (
@@ -122,10 +131,10 @@ void predict(BufWriter& predicted, BufReader& history, int fill_count, int histo
 		double v = history.read(0);
 		for (int i = 0; i < fill_count; ++i)
 		{
-			slope *= 0.95;					// limit slope severely
+			slope *= predict_tuning::k_slope_decay;					// limit slope severely
 			v += slope;						// also aim slow toward 0 (allow oscillation)
-			slope -= v * 0.3;
-			v *= 0.9;						// clamp v (pull to 0)
+			slope -= v * predict_tuning::k_pull_to_zero;
+			v *= predict_tuning::k_value_decay;						// clamp v (pull to 0)
 			predicted.write(i,v);	// write
 		}
 		return;
