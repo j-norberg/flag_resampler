@@ -1,10 +1,10 @@
-
 struct Options
 {
-	// bool test = false;
 	bool show_version = false;
 	bool show_usage = false;
 	bool test = false;
+	bool overwrite = false;
+	bool bad_args = false; // a flag was invalid, message already printed to stderr
 
 	std::string in_file;
 	std::string out_file;
@@ -14,6 +14,7 @@ struct Options
 	int out_sr = 44100;
 };
 
+// returns nullptr (after printing error_msg to stderr) if the flag has no value
 const static char* next_arg(int argc, const char** argv, int& index, const char* error_msg)
 {
 	if (index < (argc - 1))
@@ -22,8 +23,22 @@ const static char* next_arg(int argc, const char** argv, int& index, const char*
 		return argv[index];
 	}
 
-	puts(error_msg);
+	fputs(error_msg, stderr);
 	return nullptr;
+}
+
+// strict parse of a whole string as a positive int, returns 0 on any problem
+static int parse_positive_int(const char* str)
+{
+	if (str == nullptr || *str == '\0')
+		return 0;
+
+	char* end = nullptr;
+	long v = strtol(str, &end, 10);
+	if (*end != '\0' || v < 1 || v > 0x7fffffff)
+		return 0;
+
+	return (int)v;
 }
 
 bool handle_flag(Options& o, int argc, const char** argv, int& index)
@@ -42,30 +57,62 @@ bool handle_flag(Options& o, int argc, const char** argv, int& index)
 		return true;
 	}
 
+	if (arg == "-h" || arg == "--help")
+	{
+		o.show_usage = true;
+		return true;
+	}
+
+	if (arg == "--overwrite")
+	{
+		o.overwrite = true;
+		return true;
+	}
+
 	if (arg == "-i" || arg == "--input")
 	{
-		o.in_file = next_arg(argc, argv, index, "error: -i should be followed by filename\n");
-		return o.in_file.empty() == false;
+		const char* str = next_arg(argc, argv, index, "error: -i should be followed by filename\n");
+		if (str == nullptr)
+			return false;
+		o.in_file = str;
+		return !o.in_file.empty();
 	}
 
 	if (arg == "-o" || arg == "--output")
 	{
-		o.out_file = next_arg(argc, argv, index, "error: -o should be followed by filename\n");
-		return o.out_file.empty() == false;
+		const char* str = next_arg(argc, argv, index, "error: -o should be followed by filename\n");
+		if (str == nullptr)
+			return false;
+		o.out_file = str;
+		return !o.out_file.empty();
 	}
 
 	if (arg == "-r" || arg == "--sample_rate")
 	{
-		const char* sr_str = next_arg(argc, argv, index, "error: -r should be followed by sample rate\n");
-		o.out_sr = sr_str ? atoi(sr_str) : 0; // set to 0 to indicate issue
-		return o.out_sr > 0;
+		const char* str = next_arg(argc, argv, index, "error: -r should be followed by sample rate\n");
+		if (str == nullptr)
+			return false;
+		o.out_sr = parse_positive_int(str);
+		if (o.out_sr < 1)
+		{
+			fprintf(stderr, "error: bad sample rate '%s'\n", str);
+			return false;
+		}
+		return true;
 	}
 
 	if (arg == "-q" || arg == "--quality")
 	{
-		const char* sr_str = next_arg(argc, argv, index, "error: -q should be followed by quality percentage\n");
-		o.quality = sr_str ? atoi(sr_str) : 0; // set to 0 to indicate issue
-		return o.quality > 0;
+		const char* str = next_arg(argc, argv, index, "error: -q should be followed by quality percentage\n");
+		if (str == nullptr)
+			return false;
+		o.quality = parse_positive_int(str);
+		if (o.quality < 1)
+		{
+			fprintf(stderr, "error: bad quality '%s'\n", str);
+			return false;
+		}
+		return true;
 	}
 
 	if (arg == "-f" || arg == "--format")
@@ -99,36 +146,31 @@ bool handle_flag(Options& o, int argc, const char** argv, int& index)
 			return true;
 		}
 
-		puts(format_error_message);
+		fputs(format_error_message, stderr);
 		return false;
 	}
 
-	printf("unhandled flag %s\n\n", arg.c_str());
+	fprintf(stderr, "error: unhandled flag %s\n", arg.c_str());
 	return false;
 }
 
 
 Options get_options(int argc, const char** argv)
 {
-	// fixme more reporting about invalid flags
 	Options o;
 
 	for (int i = 1; i < argc; ++i)
 	{
 		if (!handle_flag(o, argc, argv, i))
 		{
-			o.out_file.clear(); // make invalid
-			break;
+			o.bad_args = true;
+			return o;
 		}
 	}
 
-	// when do we need to show usage?
-	if (!o.test)
-	{
-		if (o.in_file.empty() || o.out_file.empty())
-			o.show_usage = true;
-	}
+	// no arguments at all, show usage
+	if (argc < 2)
+		o.show_usage = true;
 
 	return o;
-};
-
+}

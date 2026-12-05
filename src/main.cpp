@@ -35,6 +35,9 @@ enum ExitCode {
 };
 
 // some constants
+const int k_min_sample_rate = 8000;
+const int k_max_sample_rate = 768000;
+
 const char* VERSION_STRING = "flag_resampler 0.88";
 
 const char* USAGE_STRING =
@@ -50,7 +53,7 @@ USAGE
 
 REQUIRED
   -i, --input <path>        WAV (PCM 8/16/24/32-bit, float 32/64) or FLAC (any bit depth).
-                            Use "-" to read from stdin. ‹if supported›
+                            Reading from stdin is not supported.
   -o, --output <path>       Output WAV path. Fails if the file exists unless --overwrite is given.
   -r, --sample_rate <hz>    Target rate, integer 8000–768000. Any value works; it isn't limited
                             to the common ones (44100, 48000, 88200, 96000, 176400, 192000).
@@ -257,27 +260,52 @@ int main(int argc, const char** argv)
 		return ExitSuccess;
 	}
 
-	if (s.out_sr < 1)
+	if (s.bad_args)
 	{
-		// error about bad sample-rate
-		puts("bad sample rate (must be > 0)");
+		// the message was already printed to stderr
+		fputs("try --help for usage\n", stderr);
 		return ExitBadArgs;
 	}
 
-	if (s.quality < 1)
+	if (s.out_sr < k_min_sample_rate || s.out_sr > k_max_sample_rate)
 	{
-		// error about bad quality
-		puts("bad quality (must be > 0)");
+		fprintf(stderr, "error: sample rate must be %d - %d\n", k_min_sample_rate, k_max_sample_rate);
 		return ExitBadArgs;
 	}
 
+	if (s.quality < 1 || s.quality > 100)
+	{
+		fputs("error: quality must be 1 - 100\n", stderr);
+		return ExitBadArgs;
+	}
 
-	//
+	if (s.in_file.empty())
+	{
+		fputs("error: missing input file (-i)\n", stderr);
+		return ExitBadArgs;
+	}
+
 	if (s.out_file.empty())
 	{
-		// error about missing output
-		puts("bad output file name");
+		fputs("error: missing output file (-o)\n", stderr);
 		return ExitBadArgs;
+	}
+
+	if (s.in_file == "-")
+	{
+		fputs("error: reading from stdin is not supported\n", stderr);
+		return ExitBadInput;
+	}
+
+	if (!s.overwrite)
+	{
+		FILE* existing = fopen(s.out_file.c_str(), "rb");
+		if (existing != nullptr)
+		{
+			fclose(existing);
+			fprintf(stderr, "error: %s exists, use --overwrite to replace it\n", s.out_file.c_str());
+			return ExitBadOutput;
+		}
 	}
 
 	// check input file
