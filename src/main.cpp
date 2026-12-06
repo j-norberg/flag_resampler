@@ -70,7 +70,9 @@ REQUIRED
                             conversion.
 
 OPTIONAL
-  -f, --format <fmt>        Output sample format (default: f32). Write exactly one value, no brackets.
+  -f, --format <fmt>        Output sample format (default: f32), independent of the input's bit depth.
+                            Processing is 64-bit float; only 16 and 24 add dither on the final write.
+                            Write exactly one value, no brackets.
                               16   16-bit int, TPDF dithered
                               24   24-bit int, TPDF dithered
                               f32  32-bit IEEE float, no dither

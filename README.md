@@ -1,6 +1,11 @@
 # flag_resampler
 High quality sample rate converter (src) a.k.a resampler. Loads wav and flac and produces wav.
 
+It is an offline command-line tool: one input file in, one output file out, at the sample rate you ask for
+(for example `flag_resampler -i in.flac -o out.wav -r 44100`). It is not a library, and it does not read or
+write audio on stdin/stdout. Build and verify it with the steps under "How do I get set up?", and see
+"Notes for scripts and agents" for how to call it from a program.
+
 * Overlap-Save Convolution
 * Self-Convolved Kernel
 * Large Filter-Kernel (depending on source and target rate)
@@ -11,12 +16,17 @@ High quality sample rate converter (src) a.k.a resampler. Loads wav and flac and
 
 ### Algorithm / Approach ###
 
-* Integer upsampling is done with zero-padding and convolution with a filter kernel that creates a nice interpolator.  
+* Integer upsampling by U is a polyphase overlap-save convolution: the filter kernel is split into U phases, the
+  input block is transformed once (FFT), each phase is multiplied with its own kernel spectrum and transformed
+  back, and the phases are interleaved. This is the same as zero-stuffing and filtering with the whole kernel,
+  but the transforms are U times shorter and the zeros are never convolved. Factors of 4 and above are usually split over two such
+  stages (for example 2x then 16x for 32x) to keep the filters reasonable.
 * Integer downsampling is done with convolution with a filter kernel that band-limits the signal followed by a trivial decimator (just skip N samples for every sample output).  
-* Rational ratios up to a numerator of 31 are handled with a first convolution-step that upsample (by the numerator) and bandlimit and then a trivial decimation step (the divisor)
+* Rational ratios (an upsampling factor up to 32 and a decimation factor up to 512) are handled with a first convolution-step that upsamples (by the numerator) and band-limits, and then a trivial decimation step (the divisor).
 * More uneven ratios (such as 147/320, needed for 96k -> 44k1) are done by first an upsample-and-bandlimit-step to get to 32x and then an interpolating sampler is used based on "Polynomial Interpolators for
 High-Quality Resampling of
-Oversampled Audio" by Olli Niemitalo (2001)
+Oversampled Audio" by Olli Niemitalo (2001). The small gain droop of that interpolator is compensated in the last filter stage.
+* When downsampling, the filter cutoff is placed below the output Nyquist frequency by a margin that grows with the input rate, because the filter transition band is wider (in Hz) at higher rates. This keeps foldback (aliasing) from the region just above the output Nyquist below -100 dB.
 
 
 ### Quality ###
@@ -24,16 +34,39 @@ Oversampled Audio" by Olli Niemitalo (2001)
 Quality measurements by "Hydrogen Audio" here:
 https://src.hydrogenaudio.org/compareresults?id1=7ad149e6-7495-493b-a9c0-f9b17d8d8a34
 
+`flag_resampler --test` checks the following at the default quality (`-q 100`) by resampling sines in memory
+(1 to 20 kHz, mono and stereo, many rate pairs including 44.1k<->48k, 96k->44.1k and 192k->44.1k):
+
+| Check | Limit |
+|-------|-------|
+| gain error | within 0.001 dB (measured worst case is about 0.0001 dB) |
+| timing offset (delay) | within 0.001 samples |
+| residual (noise, distortion, aliasing, relative to the signal) | below -200 dB |
+| foldback of a tone 2 to 20 Hz above the output Nyquist frequency | below -100 dB |
+
+Lower `-q` values use shorter filters. They are faster, but those limits are not guaranteed (the transition band
+is wider, so gain near Nyquist and foldback are worse).
+
 
 ### How do I get set up? ###
 
-(For Windows, install Msys2)
+You need git, `make` and a C++17 compiler (`g++`) plus a C compiler (`gcc`, for the FFT library). There are no other dependencies, everything else is in src/dep.
+
+* Linux: install `build-essential` (or your distribution's equivalent).
+* Windows: install MSYS2 (https://www.msys2.org), then in an MSYS2 MinGW shell: `pacman -S git make mingw-w64-x86_64-gcc`. Some setups name the make program `mingw32-make` or `gmake`; use that name instead of `make` below.
 
 ```bash
 git clone https://github.com/j-norberg/flag_resampler.git
 cd flag_resampler
 make
+./flag_resampler --test
 ```
+
+* The program is written to the repository root: `flag_resampler` (`flag_resampler.exe` on Windows). Intermediate `.o`/`.d` files go there too, `make clean` removes them all.
+* `--test` should end with `all tests passed` and exit code 0 (it takes a few seconds). Exit code 4 means a check failed.
+* The default build uses `-march=native`, so the binary may not run on a different (older) CPU. For a portable build, use `make MARCH=` or for example `make MARCH=-march=x86-64-v2`.
+* The Visual Studio project in vsProj is an alternative to make on Windows.
+
 
 ### Easiest way to use ###
 
@@ -60,7 +93,7 @@ flag_resampler --help | --version | --test
 
 #### Optional ####
 
-* `-f`, `--format <fmt>`: output sample format (default: f32). Write exactly one value, no brackets.
+* `-f`, `--format <fmt>`: output sample format (default: f32), independent of the input's bit depth. All processing is done in 64-bit floating point, and only the final write to `16` or `24` adds dither. Write exactly one value, no brackets.
   * `16`: 16-bit int, TPDF dithered (useful for CD)
   * `24`: 24-bit int, TPDF dithered (useful for DVD/Blu-ray)
   * `f32`: 32-bit IEEE float, no dither (default)
@@ -91,6 +124,14 @@ Clipping: integer formats clamp samples beyond full scale (above 0 dBFS in eithe
 | 3 | cannot write output (exists without `--overwrite`, permission, disk full) |
 | 4 | internal error |
 
+#### Notes for scripts and agents ####
+
+* Success is exit code 0. Read the one line of json on stdout for the details (rates, channel count, frame counts, format). A successful run still prints a lot on stderr (filter sizes, progress); that is diagnostics and can be ignored unless the exit code is not 0, then it holds the error message.
+* The output file is written during the run. Do not rely on it unless the exit code is 0 (after a failure it may be missing or incomplete).
+* Run time grows with the file length and with how large the filters are. As a rough guide a 2 minute stereo 44.1k -> 48k file takes 1 to 2 seconds on a desktop CPU, and rate ratios that need long filters (large integer upsampling) take longer. For a quick result use a lower `-q`.
+* Memory use does not depend on the file length (files are streamed).
+* Use `--overwrite` when re-running a script, otherwise the second run fails with exit code 3.
+
 #### Examples ####
 
 ```bash
@@ -105,7 +146,7 @@ flag_resampler -i in.wav -o preview.wav -r 22050 -q 30
 ```
 
 
-### Depencencies ###
+### Dependencies ###
 
 All included in src/dep
 
