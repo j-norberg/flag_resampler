@@ -550,7 +550,10 @@ ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* inpu
 ISampleProducer* make_upsampler_pair(int up1, int up2, double bw, ISampleProducer* input, int quality_percentage, bool compensate_interpolator)
 {
 	fprintf(stderr, "Up-pair of %dx(HQ) and %dx\n", up1, up2);
-	int limit = 600;
+	// Half-length limit of the second stage. It decides the ripple in the passband of that stage, which
+	// is a gain error that wiggles with frequency: 6e-5 dB at 600, 2e-6 dB at 2400 (96k -> 44.1k, 3 to 8 kHz).
+	// Longer than that does not improve it any further.
+	int limit = 2400;
 	if (quality_percentage < 90)
 		limit = 80;
 

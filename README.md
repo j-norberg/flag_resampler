@@ -35,11 +35,11 @@ Quality measurements by "Hydrogen Audio" here:
 https://src.hydrogenaudio.org/compareresults?id1=7ad149e6-7495-493b-a9c0-f9b17d8d8a34
 
 `flag_resampler --test` checks the following at the default quality (`-q 100`) by resampling sines in memory
-(sines of 1, 5, 10, 15 and 20 kHz, those below 0.45 x the lower rate, over 11 rate pairs including 44.1k<->48k and 96k->44.1k; the foldback check also runs on 48k->44.1k, 96k->48k, 96k->44.1k and 192k->44.1k):
+(sines of 1, 3, 5, 7, 10, 15 and 20 kHz, those below 0.45 x the lower rate, over 11 rate pairs including 44.1k<->48k and 96k->44.1k; the foldback check also runs on 48k->44.1k, 96k->48k, 96k->44.1k and 192k->44.1k):
 
 | Check | Limit |
 |-------|-------|
-| gain error | within 0.001 dB (measured worst case is about 0.0001 dB) |
+| gain error | within 0.00002 dB (2e-6 relative; measured worst case is about 0.000005 dB) |
 | timing offset (delay) | within 0.001 samples |
 | residual (noise, distortion, aliasing, relative to the signal) | below -200 dB |
 | foldback of a tone 2 to 20 Hz above the output Nyquist frequency | below -100 dB |
