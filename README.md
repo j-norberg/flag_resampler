@@ -101,7 +101,7 @@ flag_resampler --help | --version | --test
 * `-q`, `--quality <1-100>`: filter length as a percent of maximum (default: 100). Lower is faster, with a wider transition band. Has no effect on output size.
 * `--overwrite`: replace the output file if it already exists (otherwise the program refuses).
 * `-h`, `--help`: print the usage text to stdout and exit 0.
-* `-v`, `--version`: print `flag_resampler 0.89` to stdout and exit 0.
+* `-v`, `--version`: print `flag_resampler 0.99` to stdout and exit 0.
 * `-t`, `--test`: run the built-in self tests (resamples sines in memory and checks the error against the ideal result). Progress goes to stderr; exits 0 if all pass, 4 if any fail. No other flags are needed.
 
 #### Output ####
