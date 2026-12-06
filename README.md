@@ -39,7 +39,7 @@ https://src.hydrogenaudio.org/compareresults?id1=7ad149e6-7495-493b-a9c0-f9b17d8
 
 | Check | Limit |
 |-------|-------|
-| gain error | within 0.00002 dB (2e-6 relative; measured worst case is about 0.000005 dB) |
+| gain error | within 0.00002 dB (2e-6 relative; measured worst case is about 0.00001 dB) |
 | timing offset (delay) | within 0.001 samples |
 | residual (noise, distortion, aliasing, relative to the signal) | below -200 dB |
 | foldback of a tone 2 to 20 Hz above the output Nyquist frequency | below -100 dB |

@@ -207,12 +207,12 @@ static int run_tests()
 				case_ok = false;
 				if (used < sizeof(details) - 200)
 					used += (size_t)snprintf(details + used, sizeof(details) - used,
-						"    %6.0f Hz: gain %+.5f dB, timing %+.5f samples, residual %.1f dB  <-- outside limits\n",
+						"    %6.0f Hz: gain %+.2e dB, timing %+.5f samples, residual %.1f dB  <-- outside limits\n",
 						f, m.gain_db, m.timing, m.residual_db);
 			}
 		}
 
-		fprintf(stderr, "test %6d -> %6d, %d ch: worst gain %+.5f dB, timing %+.5f smp, residual %7.1f dB  %s\n",
+		fprintf(stderr, "test %6d -> %6d, %d ch: worst gain %+.2e dB, timing %+.5f smp, residual %7.1f dB  %s\n",
 			c.in_sr, c.out_sr, c.channels, worst_gain, worst_timing, worst_residual, case_ok ? "ok" : "FAIL");
 
 		if (!case_ok)
@@ -253,7 +253,7 @@ static int run_tests()
 			++failures;
 	}
 
-	fprintf(stderr, "limits: gain %.4f dB, timing %.4f samples, residual %.0f dB, foldback %.0f dB\n",
+	fprintf(stderr, "limits: gain %.5f dB, timing %.4f samples, residual %.0f dB, foldback %.0f dB\n",
 		k_max_gain_error_db, k_max_timing_samples, k_max_residual_db, k_max_foldback_db);
 	if (failures == 0)
 		fputs("all tests passed\n", stderr);
