@@ -54,7 +54,7 @@ inline double win_function(double p)
 }
 #endif
 
-// Kaiser window, 0 at the ends (p is 0..1)
+// Kaiser window, 1 in the middle and 1/I0(beta) at the ends (p is 0..1)
 static double bessel_i0(double x)
 {
 	double sum = 1.0, term = 1.0;
@@ -479,7 +479,7 @@ ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* inpu
 
 
 // Windows of the filters. From quality 90 up the filters are long enough for Kaiser windows, which
-// have a much flatter passband than Blackman-Nuttall (gain error 1e-9 dB instead of 1e-6 dB, see
+// have a much flatter passband than Blackman-Nuttall (gain error about 4e-8 dB instead of 5e-6 dB, see
 // create_windowed_sinc). The first stage keeps a sharp transition, so a moderate beta (it sets how
 // close to the Nyquist frequency the foldback is kept below -100 dB). The second stage of a pair has
 // a wide transition (cutoff at 0.75 of its Nyquist frequency) and can use a very high beta.
