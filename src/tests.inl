@@ -253,8 +253,11 @@ static int run_tests()
 			++failures;
 	}
 
-	fprintf(stderr, "limits: gain %.4f dB, timing %.4f samples, residual %.0f dB\n",
-		k_max_gain_error_db, k_max_timing_samples, k_max_residual_db);
-	fprintf(stderr, failures == 0 ? "all tests passed\n" : "%d test(s) FAILED\n", failures);
+	fprintf(stderr, "limits: gain %.4f dB, timing %.4f samples, residual %.0f dB, foldback %.0f dB\n",
+		k_max_gain_error_db, k_max_timing_samples, k_max_residual_db, k_max_foldback_db);
+	if (failures == 0)
+		fputs("all tests passed\n", stderr);
+	else
+		fprintf(stderr, "%d test(s) FAILED\n", failures);
 	return failures;
 }

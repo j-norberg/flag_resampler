@@ -143,7 +143,7 @@ const char* OutFormatToString(Writer::OutFormat format)
 }
 
 // takes ownership of reader (it is deleted on all paths)
-ExitCode perform_conversion(const std::string& out_file, int out_sr, int quality, Writer::OutFormat format, ISampleProducer* reader, int64_t in_frame_count, bool is_flac)
+ExitCode perform_conversion(const std::string& out_file, int out_sr, int quality, Writer::OutFormat format, ISampleProducer* reader, int64_t in_frame_count)
 {
 	std::unique_ptr<ISampleProducer> owned_reader(reader);
 
@@ -326,8 +326,7 @@ int main(int argc, const char** argv)
 		return ExitBadInput;
 	}
 
-	// read these before handing over ownership
+	// read this before handing over ownership
 	int64_t frame_count = reader->get_frame_count();
-	bool is_flac = reader->is_flac();
-	return perform_conversion(s.out_file, s.out_sr, s.quality, s.format, reader.release(), frame_count, is_flac);
+	return perform_conversion(s.out_file, s.out_sr, s.quality, s.format, reader.release(), frame_count);
 }
