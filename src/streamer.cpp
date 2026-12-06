@@ -594,8 +594,19 @@ ISampleProducer* streamer_factory(ISampleProducer* input, int sr_out, int qualit
 	if (quality_percentage < 90)
 		bw = 0.995;
 
+	// Downsampling: the filter has to remove everything above the output Nyquist, or it folds back.
+	// The transition band of the filters is as wide in Hz as the sample rate of their stage divided by
+	// their length, and the length is fixed, so the cutoff has to be further below the output Nyquist
+	// the higher the input rate is (a fixed margin gave -55 dB foldback at 96k -> 44.1k).
 	if (sr_out < sr_in)
-		bw *= (double)sr_out / (double)sr_in;
+	{
+		const double nyq_out = 0.5 * (double)sr_out;
+		double margin = 3.6e-4 * (double)sr_in;
+		const double min_margin = (1.0 - bw) * nyq_out;
+		if (margin < min_margin)
+			margin = min_margin;
+		bw = (nyq_out - margin) / (0.5 * (double)sr_in); // relative to the input Nyquist
+	}
 
 	// try and find integer ratio (too high becomes very expensive)
 	for (int up = 1; up <= 32; ++up)

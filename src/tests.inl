@@ -10,6 +10,9 @@
 //
 // Each has its own limit, so a wrong gain is reported as a gain error instead of being mixed
 // into one "error" number.
+//
+// Downsampling also gets a foldback test: a tone just above the output Nyquist frequency must not come
+// back (mirrored) below it.
 
 struct SineMeasurement
 {
@@ -104,6 +107,49 @@ static SineMeasurement measure_sine(int in_sr, int out_sr, int channels, double 
 	return m;
 }
 
+// Foldback (aliasing) near the output Nyquist: a sine slightly above the output Nyquist frequency
+// folds to (out_sr - freq) if the filter lets it through. Returns the level of that frequency in the
+// output relative to the input level in dB (-400 if the converter could not be created).
+static double measure_foldback_db(int in_sr, int out_sr, double freq_above_nyquist)
+{
+	const double freq = 0.5 * out_sr + freq_above_nyquist;
+	const double alias = (double)out_sr - freq;
+	const int channels = 1;
+
+	const int64_t in_frames = (int64_t)in_sr * 6;
+	std::vector<double> in = make_sine_interleaved(freq, in_sr, in_frames, channels);
+
+	MemoryReader* reader = new MemoryReader(in, in_sr, channels);
+	std::unique_ptr<ISampleProducer> producer(streamer_factory(reader, out_sr, 100));
+	if (!producer)
+		return -400;
+
+	producer->skip_next(producer->get_padding_frame_count());
+
+	const int64_t out_frames = (out_sr * in_frames + (in_sr / 2)) / in_sr;
+	std::vector<double> out((size_t)out_frames);
+	producer->get_next(out.data(), out_frames);
+
+	// amplitude of the alias frequency (least squares fit with free phase; sin and cos are not exactly
+	// orthogonal over the window, so the fit solves for both together)
+	const int64_t margin = (int64_t)out_sr * 2;
+	double sos = 0, soc = 0, sss = 0, scc = 0, ssc = 0;
+	for (int64_t i = margin; i < out_frames - margin; ++i)
+	{
+		double ph = 2.0 * M_PI * alias * (double)i / (double)out_sr;
+		double s = sin(ph);
+		double co = cos(ph);
+		double o = out[(size_t)i];
+		sos += o * s; soc += o * co; sss += s * s; scc += co * co; ssc += s * co;
+	}
+
+	double det = sss * scc - ssc * ssc;
+	double a = (sos * scc - soc * ssc) / det;
+	double b = (sss * soc - ssc * sos) / det;
+	double amplitude = sqrt(a * a + b * b);
+	return 20.0 * log10((amplitude + 1e-30) / k_input_amplitude);
+}
+
 static int run_tests()
 {
 	struct Case { int in_sr; int out_sr; int channels; };
@@ -174,6 +220,37 @@ static int run_tests()
 			fputs(details, stderr);
 			++failures;
 		}
+	}
+
+	// foldback right above the output Nyquist, where the filter transition is (worst case)
+	struct FoldCase { int in_sr; int out_sr; };
+	const FoldCase fold_cases[] = {
+		{ 48000, 44100 },
+		{ 96000, 48000 },
+		{ 96000, 44100 },
+		{ 192000, 44100 },
+	};
+	const double fold_offsets_hz[] = { 2.0, 5.0, 10.0, 20.0 };
+	const double k_max_foldback_db = -100.0;
+
+	for (const FoldCase& c : fold_cases)
+	{
+		double worst = -400;
+		double worst_offset = 0;
+		for (double d : fold_offsets_hz)
+		{
+			double db = measure_foldback_db(c.in_sr, c.out_sr, d);
+			if (db > worst)
+			{
+				worst = db;
+				worst_offset = d;
+			}
+		}
+
+		bool ok = worst <= k_max_foldback_db;
+		fprintf(stderr, "test %6d -> %6d: worst foldback %7.1f dB (tone %.0f Hz above Nyquist)  %s\n", c.in_sr, c.out_sr, worst, worst_offset, ok ? "ok" : "FAIL");
+		if (!ok)
+			++failures;
 	}
 
 	fprintf(stderr, "limits: gain %.4f dB, timing %.4f samples, residual %.0f dB\n",
