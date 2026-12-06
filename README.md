@@ -66,7 +66,7 @@ make
 * Compiler warnings while building are expected (about 30, from the FFT library and unknown `#pragma warning` lines); the build succeeded if the program was produced. It takes a few seconds.
 * `--test` should end with `all tests passed` and exit code 0 (it takes a few seconds). Exit code 4 means a check failed.
 * The default build uses `-march=native`, so the binary may not run on a different (older) CPU. For a portable build run `make clean` first, then `make MARCH=` (or for example `make MARCH=-march=x86-64-v2`); changing MARCH does not by itself trigger a rebuild.
-* A Visual Studio project exists in vsProj but is not kept in sync with the sources (at the time of writing it fails to build, error C4996 on `fopen`). Use make.
+* On Windows, `vsProj/vsProj.sln` is a Visual Studio alternative to make (tested with Visual Studio 2022, Release x64: `MSBuild vsProj.sln -p:Configuration=Release -p:Platform=x64`; the program ends up in `vsProj/x64/Release`). New source files have to be added to it by hand.
 
 
 ### Easiest way to use ###
