@@ -46,7 +46,7 @@ enum ExitCode {
 const int k_min_sample_rate = 8000;
 const int k_max_sample_rate = 768000;
 
-#define FLAG_VERSION "0.88"
+#define FLAG_VERSION "0.89"
 const char* VERSION_STRING = "flag_resampler " FLAG_VERSION;
 
 const char* USAGE_STRING =
