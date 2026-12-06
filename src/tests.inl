@@ -171,7 +171,7 @@ static int run_tests()
 	const double freqs[] = { 1000.0, 3000.0, 5000.0, 7000.0, 10000.0, 15000.0, 20000.0 };
 
 	// limits
-	const double k_max_gain_error_db = 0.00002;	// 2e-6 relative (-114 dB), the passband ripple of the filters shows up here
+	const double k_max_gain_error_db = 5e-7;	// 6e-8 relative (-144 dB), the passband ripple of the filters shows up here
 	const double k_max_timing_samples = 0.001;	// output samples
 	const double k_max_residual_db = -200.0;	// noise + distortion, relative to the signal
 
@@ -253,7 +253,7 @@ static int run_tests()
 			++failures;
 	}
 
-	fprintf(stderr, "limits: gain %.5f dB, timing %.4f samples, residual %.0f dB, foldback %.0f dB\n",
+	fprintf(stderr, "limits: gain %.1e dB, timing %.4f samples, residual %.0f dB, foldback %.0f dB\n",
 		k_max_gain_error_db, k_max_timing_samples, k_max_residual_db, k_max_foldback_db);
 	if (failures == 0)
 		fputs("all tests passed\n", stderr);

@@ -24,6 +24,7 @@ write audio on stdin/stdout. Build and verify it with the steps under "How do I 
 * Integer downsampling is done with convolution with a filter kernel that band-limits the signal followed by a trivial decimator (just skip N samples for every sample output).  
 * Rational ratios (an upsampling factor up to 32 and a decimation factor up to 512) are handled with a first convolution-step that upsamples (by the numerator) and band-limits, and then a trivial decimation step (the divisor).
 * More uneven ratios (such as 147/320, needed for 96k -> 44k1) are done by first an upsample-and-bandlimit-step to get to 32x and then an interpolating sampler is used: an 8-point (7th order) Lagrange polynomial through the 32x signal. At 32x oversampling that is flat in the passband (no gain droop) and its error is far below the other errors in the chain.
+* The filter kernels are windowed sincs, self-convolved. From quality 90 up the window is a Kaiser window (beta 14 for the sharp first stage, 20 for the wide second stage of a pair), which keeps the passband flat to about 1e-9 dB; below 90 the filters are very short and a Blackman-Nuttall window is used.
 * When downsampling, the filter cutoff is placed below the output Nyquist frequency by a margin proportional to the input rate (never less than 0.08 % of the output Nyquist frequency), because the filter transition band is wider (in Hz) at higher rates. This keeps foldback (aliasing) from the region just above the output Nyquist below -100 dB.
 
 
@@ -37,7 +38,7 @@ https://src.hydrogenaudio.org/compareresults?id1=7ad149e6-7495-493b-a9c0-f9b17d8
 
 | Check | Limit |
 |-------|-------|
-| gain error | within 0.00002 dB (2e-6 relative; measured worst case is about 0.00001 dB) |
+| gain error | within 5e-7 dB (6e-8 relative; measured worst case is about 3e-8 dB) |
 | timing offset (delay) | within 0.001 samples |
 | residual (noise, distortion, aliasing, relative to the signal) | below -200 dB |
 | foldback of a tone 2 to 20 Hz above the output Nyquist frequency | below -100 dB |

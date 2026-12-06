@@ -54,17 +54,45 @@ inline double win_function(double p)
 }
 #endif
 
-// 
-void create_windowed_sinc(double* dest, int count, double window_time_scale, double window_amp_scale)
+// Kaiser window, 0 at the ends (p is 0..1)
+static double bessel_i0(double x)
+{
+	double sum = 1.0, term = 1.0;
+	const double q = x * x * 0.25;
+	for (int k = 1; k < 500; ++k)
+	{
+		term *= q / ((double)k * (double)k);
+		sum += term;
+		if (term < sum * 1e-17)
+			break;
+	}
+	return sum;
+}
+
+inline double kaiser_function(double p, double beta, double recip_i0_beta)
+{
+	double x = 2.0 * p - 1.0;
+	double a = 1.0 - x * x;
+	if (a < 0.0)
+		a = 0.0;
+	return bessel_i0(beta * sqrt(a)) * recip_i0_beta;
+}
+
+// The window decides both the ripple in the passband and the width of the transition band of the
+// filter. kaiser_beta == 0 uses the Blackman-Nuttall window above, otherwise a Kaiser window: the
+// higher beta the flatter the passband (beta 14: 4e-9, beta 20: 2e-10 relative ripple, where
+// Blackman-Nuttall has 2e-6) and the wider the transition band.
+void create_windowed_sinc(double* dest, int count, double window_time_scale, double window_amp_scale, double kaiser_beta)
 {
 	constexpr double epsilon = std::numeric_limits<double>::epsilon();
 	double recip = 1.0 / count;
+	double recip_i0 = kaiser_beta > 0.0 ? 1.0 / bessel_i0(kaiser_beta) : 1.0;
 	double mul = M_PI * count * 0.5 * window_time_scale;
 	for (int i = 0; i < count; ++i)
 	{
 		double p01 = (i + 0.5) * recip; // 0..1
 		double x = (p01 * 2.0) - 1.0;   // -1 .. 1
-		double win = win_function(p01) * window_amp_scale;
+		double win = (kaiser_beta > 0.0 ? kaiser_function(p01, kaiser_beta, recip_i0) : win_function(p01)) * window_amp_scale;
 		double pN = x * mul; // normalized -> sin
 		if (abs(pN) > epsilon)
 		{
@@ -334,7 +362,7 @@ void normalize_filter(double* filter_kernel, int filter_len, int up)
 
 }
 
-void create_filter_self_convolved(double* out_kernel_buffer, int len1, int transform_size, double bw, double up)
+void create_filter_self_convolved(double* out_kernel_buffer, int len1, int transform_size, double bw, double up, double kaiser_beta)
 {
 	PFFFTD_Setup* fft = pffftd_new_setup(transform_size, PFFFTD_REAL);
 	double* buf_work = (double*)pffftd_aligned_malloc(transform_size * sizeof(double));
@@ -344,7 +372,7 @@ void create_filter_self_convolved(double* out_kernel_buffer, int len1, int trans
 	memset(filter1, 0, transform_size * sizeof(double));
 	double scale_len = bw / up;
 	double scale_amp = bw / sqrt(up);
-	create_windowed_sinc(filter1, len1, scale_len, scale_amp);
+	create_windowed_sinc(filter1, len1, scale_len, scale_amp, kaiser_beta);
 
 	double* buf_freq1 = (double*)pffftd_aligned_malloc(transform_size * sizeof(double));
 	pffftd_transform(fft, filter1, buf_freq1, buf_work, PFFFTD_FORWARD);
@@ -383,7 +411,7 @@ void create_filter_self_convolved(double* out_kernel_buffer, int len1, int trans
 // 22 -> 4M
 // 23 -> 8M
 
-ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* input, int quality_percentage, int limit = 100000)
+ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* input, int quality_percentage, int limit, double kaiser_beta)
 {
 	if (quality_percentage < 1)
 		fputs("ERROR\n", stderr);
@@ -432,7 +460,7 @@ ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* inpu
 
 	double* filter_kernel = (double*)pffftd_aligned_malloc(transform_len * sizeof(double)); // filter_kernel is only used in init
 	memset(filter_kernel, 0, transform_len * sizeof(double));
-	create_filter_self_convolved(filter_kernel, filter_1_len, transform_len, bw, up);
+	create_filter_self_convolved(filter_kernel, filter_1_len, transform_len, bw, up, kaiser_beta);
 
 	normalize_filter(filter_kernel, filter_2_len, up);
 
@@ -450,17 +478,34 @@ ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* inpu
 
 
 
+// Windows of the filters. From quality 90 up the filters are long enough for Kaiser windows, which
+// have a much flatter passband than Blackman-Nuttall (gain error 1e-9 dB instead of 1e-6 dB, see
+// create_windowed_sinc). The first stage keeps a sharp transition, so a moderate beta (it sets how
+// close to the Nyquist frequency the foldback is kept below -100 dB). The second stage of a pair has
+// a wide transition (cutoff at 0.75 of its Nyquist frequency) and can use a very high beta.
+// Below quality 90 the filters are very short and Blackman-Nuttall is the better choice.
+static double first_stage_window_beta(int quality_percentage)
+{
+	return quality_percentage >= 90 ? 14.0 : 0.0;
+}
+
+static double second_stage_window_beta(int quality_percentage)
+{
+	return quality_percentage >= 90 ? 20.0 : 0.0;
+}
+
 ISampleProducer* make_upsampler_pair(int up1, int up2, double bw, ISampleProducer* input, int quality_percentage)
 {
 	fprintf(stderr, "Up-pair of %dx(HQ) and %dx\n", up1, up2);
-	// Half-length limit of the second stage. It decides the ripple in the passband of that stage, which
-	// is a gain error that wiggles with frequency: 6e-5 dB at 600, 2e-6 dB at 2400 (96k -> 44.1k, 3 to 8 kHz).
-	// Longer than that does not improve it any further.
-	int limit = 2400;
+
+	// Half-length limit of the second stage (with the Kaiser window the passband ripple is far below
+	// the other errors at this length).
+	int limit = 600;
 	if (quality_percentage < 90)
 		limit = 80;
 
-	return make_integer_upsampler(up2, 0.75, make_integer_upsampler(up1, bw, input, quality_percentage), quality_percentage, limit);
+	ISampleProducer* first = make_integer_upsampler(up1, bw, input, quality_percentage, 100000, first_stage_window_beta(quality_percentage));
+	return make_integer_upsampler(up2, 0.75, first, quality_percentage, limit, second_stage_window_beta(quality_percentage));
 }
 
 ISampleProducer* make_upsampler_chain(int up, double bw, ISampleProducer* input, int quality_percentage)
@@ -468,7 +513,7 @@ ISampleProducer* make_upsampler_chain(int up, double bw, ISampleProducer* input,
 #if 1
 	// special case 1,2,3
 	if (up < 4)
-		return make_integer_upsampler(up, bw, input, quality_percentage);
+		return make_integer_upsampler(up, bw, input, quality_percentage, 100000, first_stage_window_beta(quality_percentage));
 
 	// try split in 2
 	int factors[] = { 2,3,5,7 };
@@ -486,7 +531,7 @@ ISampleProducer* make_upsampler_chain(int up, double bw, ISampleProducer* input,
 #endif
 
 	// need to use HQ for whole thing
-	return make_integer_upsampler(up, bw, input, quality_percentage);
+	return make_integer_upsampler(up, bw, input, quality_percentage, 100000, first_stage_window_beta(quality_percentage));
 }
 
 ISampleProducer* streamer_factory(ISampleProducer* input, int sr_out, int quality_percentage)
