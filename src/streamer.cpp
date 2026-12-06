@@ -84,224 +84,196 @@ void create_windowed_sinc(double* dest, int count, double window_time_scale, dou
 
 
 
-template<int K_BUFS>
-struct BufsT
-{
-	// this is the only one the is not fully temp
-	double _in_buf_time[K_BUFS];	// input goes here and is sliding in to this buffer from the back
-
-	// to ensure no aliasing (of memory), all buffers have to be explicit
-	double _buf_filter[K_BUFS];
-	double _buf_work[K_BUFS];
-
-	double _in_buf_freq[K_BUFS];	// input is transformed into frequences
-
-	double _out_buf_freq[K_BUFS];	// result of convolve goes here
-	double _out_buf_time[K_BUFS];	// IFFT here
-};
-
-// 
-template<int TRANSFORM_SIZE>
-struct OverlapSaveStructT
-{
-	typedef BufsT<TRANSFORM_SIZE> Bufs;
-
-	int _filter_size = 0;
-	int _inblock_size = 0;
-	double _transform_recip = 1.0;
-
-	PFFFTD_Setup* _fft; // could be shared btw all instances
-
-	Bufs *_bufs;
-
-	OverlapSaveStructT()
-	{
-		_fft = nullptr;
-		_bufs = nullptr;
-	}
-
-	~OverlapSaveStructT()
-	{
-		pffftd_aligned_free(_bufs);
-		pffftd_destroy_setup(_fft);
-	}
-
-	void init_oss(const double* temp_windowed_sinc, int filter_size)
-	{
-		assert(_bufs == nullptr);
-		assert(_fft == nullptr);
-		assert((filter_size & 1) == 1); // require odd filter length
-
-		_filter_size = filter_size;
-		_inblock_size = TRANSFORM_SIZE - filter_size;
-		_transform_recip = 1.0 / TRANSFORM_SIZE; // need to be double here
-
-		_fft = pffftd_new_setup(TRANSFORM_SIZE, PFFFTD_REAL);
-
-		_bufs = (Bufs*)pffftd_aligned_malloc(sizeof(Bufs));
-		memset(_bufs, 0, sizeof(Bufs));
-
-		pffftd_transform(_fft, temp_windowed_sinc, _bufs->_buf_filter, _bufs->_buf_work, PFFFTD_FORWARD);
-	}
-
-	// 1. fill buffer (call this _inblock_size times)
-	inline void write(int index, double v)
-	{
-		_bufs->_in_buf_time[_filter_size + index] = v;
-	}
-
-	// 2. call this
-	void convolve()
-	{
-		// FFT
-		pffftd_transform( _fft, _bufs->_in_buf_time, _bufs->_in_buf_freq, _bufs->_buf_work, PFFFTD_FORWARD);
-
-		// scoot the input-buffer
-		memmove(_bufs->_in_buf_time, _bufs->_in_buf_time + _inblock_size, _filter_size * sizeof(double));
-
-		// multiply with the freq-version of the kernel
-		pffftd_zconvolve_no_accumulate(_fft, _bufs->_in_buf_freq, _bufs->_buf_filter, _bufs->_out_buf_freq, _transform_recip);
-
-		// IFFT
-		pffftd_transform(_fft, _bufs->_out_buf_freq, _bufs->_out_buf_time, _bufs->_buf_work, PFFFTD_BACKWARD);
-	}
-
-	// 3. read from here (call this _inblock_size times)
-	inline double read(int index)
-	{
-		return _bufs->_out_buf_time[_filter_size + index];
-	}
-};
-
+// Polyphase overlap-save upsampler.
 //
-template<int BITS>
-struct StreamerUpT : ISampleProducer
+// Zero-stuffing by U and filtering with an L tap kernel h is the same as U shorter filters running
+// at the input rate: y[U*k + p] = sum_m h[U*m + p] * x[k - m]. So the input block is transformed once
+// per channel, and each of the U phases multiplies with its own kernel spectrum and does one inverse
+// transform. The transforms are U times shorter than on the zero-stuffed signal, and the zeros are
+// never convolved. Same kernel, so the output equals the zero-stuffed version up to rounding.
+struct StreamerPoly : ISampleProducer
 {
-	enum { TRANSFORM_SIZE = 1 << BITS };
-	typedef OverlapSaveStructT<TRANSFORM_SIZE> OverlapSaveStruct;
-
-	// Odd filter-length makes it easier to align upsampling
-	int _filter_size;
-	int _inblock_size;
 	int _up;
-
-	int _pad_ttl; // will zero-pad the input
-
-	int _out_index;
+	int _filter_len;	// kernel taps (odd, so the delay is a whole number of output frames)
+	int _lp;			// taps per phase
+	int _n;				// transform size per phase
+	int _block;			// new input frames per transform (_n - _lp)
 
 	ISampleProducer* _input;
 	int _channel_count;
 	int _sr;
 
-	std::vector<double> _channels_buf;
-	OverlapSaveStruct* _oss;
-	
-	StreamerUpT(const double* filter_kernel, int filter_size, int up, ISampleProducer* input)
-	{
-		_filter_size = filter_size;
-		_inblock_size = TRANSFORM_SIZE - filter_size;
-		_up = up;
+	PFFFTD_Setup* _fft;
+	double* _work;
+	double* _kernels;	// _up spectra of _n doubles
+	double* _tmp_freq;
+	double* _tmp_time;
 
-		_pad_ttl = 0;
-		_out_index = _inblock_size; // force initial feed to buffer
+	struct Chan
+	{
+		double* in_time;	// last _lp input frames followed by the new block
+		double* in_freq;
+		double* out_inter;	// _block * _up output frames, in output order
+	};
+	std::vector<Chan> _ch;
+	std::vector<double> _in_block;
+
+	int64_t _out_index;		// into _block * _up
+
+	// Overlap-save wastes _lp of every transform, so a transform of 4x _lp (rounded up to a power of
+	// two) is used. Very large transforms stop paying off (cache), those keep 3x.
+	static int choose_transform_size(int lp)
+	{
+		const int k_max_for_4x = 1 << 17;
+		int n = 64;
+		while (n < lp * 4)
+			n <<= 1;
+		if (n > k_max_for_4x)
+		{
+			n = 64;
+			while (n < lp * 3)
+				n <<= 1;
+		}
+		return n;
+	}
+
+	StreamerPoly(const double* kernel, int filter_len, int up, ISampleProducer* input)
+	{
+		assert((filter_len & 1) == 1);
+
+		_up = up;
+		_filter_len = filter_len;
+		_lp = (filter_len + up - 1) / up;
+		_n = choose_transform_size(_lp);
+		_block = _n - _lp;
 
 		_input = input;
 		_channel_count = input->get_channel_count();
-		_sr = _input->get_sample_rate() * up;
+		_sr = input->get_sample_rate() * up;
 
-		// shared thing
-		// fixme, share the freq-space-filter-kernel
-		_oss = new OverlapSaveStruct[(size_t)_channel_count];
-		for (int i = 0; i < _channel_count; ++i)
-			_oss[i].init_oss(filter_kernel, filter_size);
+		_fft = pffftd_new_setup(_n, PFFFTD_REAL);
+		_work = (double*)pffftd_aligned_malloc((size_t)_n * sizeof(double));
+		_tmp_freq = (double*)pffftd_aligned_malloc((size_t)_n * sizeof(double));
+		_tmp_time = (double*)pffftd_aligned_malloc((size_t)_n * sizeof(double));
+		_kernels = (double*)pffftd_aligned_malloc((size_t)_n * (size_t)up * sizeof(double));
 
-		_channels_buf.resize((size_t)_channel_count);
+		// spectrum of every phase of the kernel
+		double* tmp = (double*)pffftd_aligned_malloc((size_t)_n * sizeof(double));
+		for (int p = 0; p < up; ++p)
+		{
+			memset(tmp, 0, (size_t)_n * sizeof(double));
+			for (int m = 0; m < _lp; ++m)
+			{
+				int idx = up * m + p;
+				tmp[m] = (idx < filter_len) ? kernel[idx] : 0.0;
+			}
+			pffftd_transform(_fft, tmp, _kernels + (size_t)p * (size_t)_n, _work, PFFFTD_FORWARD);
+		}
+		pffftd_aligned_free(tmp);
+
+		_ch.resize((size_t)_channel_count);
+		for (Chan& c : _ch)
+		{
+			c.in_time = (double*)pffftd_aligned_malloc((size_t)_n * sizeof(double));
+			c.in_freq = (double*)pffftd_aligned_malloc((size_t)_n * sizeof(double));
+			memset(c.in_time, 0, (size_t)_n * sizeof(double));
+			c.out_inter = new double[(size_t)_block * (size_t)_up];
+		}
+		_in_block.resize((size_t)_block * (size_t)_channel_count);
+
+		_out_index = (int64_t)_block * _up; // force the first fill
+
+		fprintf(stderr, "Polyphase: up=%d, taps/phase=%d, transform=%d, block=%d\n", _up, _lp, _n, _block);
+		fflush(stderr);
 	}
 
-	~StreamerUpT()
+	~StreamerPoly()
 	{
-		delete [] _oss;
+		for (Chan& c : _ch)
+		{
+			pffftd_aligned_free(c.in_time);
+			pffftd_aligned_free(c.in_freq);
+			delete[] c.out_inter;
+		}
+		pffftd_aligned_free(_kernels);
+		pffftd_aligned_free(_tmp_freq);
+		pffftd_aligned_free(_tmp_time);
+		pffftd_aligned_free(_work);
+		pffftd_destroy_setup(_fft);
 		delete _input;
 	}
 
-	int get_sample_rate() override { return _sr; };
+	int get_sample_rate() override { return _sr; }
 	int get_channel_count() override { return _channel_count; }
 
-	inline void fill_oss_buffer()
-	{
-		// 1. de-interleave
-		// 2. zero-padding
-
-		for (int i = 0; i < _inblock_size; ++i)
-		{
-			if (_pad_ttl < 1)
-			{
-				// get one single (interleaved) frame for all channels
-				_input->get_next(_channels_buf.data(), 1);
-				
-				// populate oss-structs
-				for (size_t c = 0; c < (size_t)_channel_count; ++c)
-					_oss[c].write(i, _channels_buf[c]);
-
-				// reset ttl
-				_pad_ttl = _up;
-			}
-			else
-			{
-				// zero-pad
-				for (int c = 0; c < _channel_count; ++c)
-					_oss[c].write(i, 0);
-			}
-
-			--_pad_ttl;
-		}
-
-		for (int c = 0; c < _channel_count; ++c)
-			_oss[c].convolve();
-	}
-
-	virtual int get_padding_frame_count() override
+	int get_padding_frame_count() override
 	{
 		int external_upsampled_padding = _input->get_padding_frame_count() * _up;
-		int internal_padding = (_filter_size - 1) / 2;
+		int internal_padding = (_filter_len - 1) / 2;
 		return external_upsampled_padding + internal_padding;
+	}
+
+	void fill()
+	{
+		const int C = _channel_count;
+		_input->get_next(_in_block.data(), _block);
+
+		const double scale = 1.0 / (double)_n; // needs to be double here
+		for (int c = 0; c < C; ++c)
+		{
+			Chan& ch = _ch[(size_t)c];
+
+			// de-interleave
+			double* dst = ch.in_time + _lp;
+			const double* src = _in_block.data() + c;
+			for (int i = 0; i < _block; ++i)
+				dst[i] = src[(size_t)i * (size_t)C];
+
+			pffftd_transform(_fft, ch.in_time, ch.in_freq, _work, PFFFTD_FORWARD);
+
+			// keep the tail as the history of the next block
+			memmove(ch.in_time, ch.in_time + _block, (size_t)_lp * sizeof(double));
+
+			for (int p = 0; p < _up; ++p)
+			{
+				pffftd_zconvolve_no_accumulate(_fft, ch.in_freq, _kernels + (size_t)p * (size_t)_n, _tmp_freq, scale);
+				pffftd_transform(_fft, _tmp_freq, _tmp_time, _work, PFFFTD_BACKWARD);
+
+				// the first _lp results are wrapped around, the rest is valid; interleave the phases
+				const double* y = _tmp_time + _lp;
+				double* o = ch.out_inter + p;
+				for (int k = 0; k < _block; ++k)
+					o[(size_t)k * (size_t)_up] = y[k];
+			}
+		}
+
+		_out_index = 0;
 	}
 
 	void get_next(double* buf_interleaved, int64_t frame_count) override
 	{
-		int write_index = 0;
-		for (int i = 0; i < frame_count; ++i)
+		const int64_t total = (int64_t)_block * _up;
+		const int C = _channel_count;
+		for (int64_t i = 0; i < frame_count; ++i)
 		{
-			if (_out_index >= _inblock_size)
-			{
-				fill_oss_buffer();
-				_out_index = 0;
-			}
-
-			for (int c = 0; c < _channel_count; ++c)
-			{
-				buf_interleaved[write_index] = _oss[c].read(_out_index);
-				++write_index;
-			}
-
+			if (_out_index >= total)
+				fill();
+			for (int c = 0; c < C; ++c)
+				*buf_interleaved++ = _ch[(size_t)c].out_inter[_out_index];
 			++_out_index;
 		}
 	}
 
 	void skip_next(int64_t frame_count) override
 	{
-		for (int i = 0; i < frame_count; ++i)
+		const int64_t total = (int64_t)_block * _up;
+		for (int64_t i = 0; i < frame_count; ++i)
 		{
-			if (_out_index >= _inblock_size)
-			{
-				fill_oss_buffer();
-				_out_index = 0;
-			}
-
+			if (_out_index >= total)
+				fill();
 			++_out_index;
 		}
 	}
-
 };
 
 #include "trivial_decimator.inl"
@@ -532,25 +504,20 @@ ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* inpu
 	// IMPORTANT: the length of self-convolving?
 	int filter_2_len = filter_1_len * 2 - 1;
 
-	// create kernel in a temp-location
-	// How large a transform is worth it? Overlap-save wastes (filter_len) of every transform.
-	// The size is rounded up to a power of two: asking for 4x the filter length instead of 3x only
-	// changes anything when that lands on a larger power of two (e.g. the 2K filter: 8K -> 16K,
-	// measured ~8% faster). Very large transforms stop paying off (cache), so those keep the old 3x.
-	const int k_max_bits_for_4x = 17;
-	int bits = 6;
-	while ((1 << bits) < filter_2_len * 4)
-		++bits;
-	if (bits > k_max_bits_for_4x)
+	// The kernel is created in a temp-location, in a buffer the size of the transform the old
+	// zero-stuffed overlap-save used (4x the filter length, 3x above 2^17): the kernel design takes
+	// its size from that, so keeping it keeps the kernels identical to before.
+	int transform_len = 64;
+	while (transform_len < filter_2_len * 4)
+		transform_len <<= 1;
+	if (transform_len > (1 << 17))
 	{
-		bits = 6;
-		while ((1 << bits) < filter_2_len * 3)
-			++bits;
+		transform_len = 64;
+		while (transform_len < filter_2_len * 3)
+			transform_len <<= 1;
 	}
-	int transform_len = 1 << bits;
 
-	int inbuf_len = transform_len - filter_2_len;
-	fprintf(stderr, "FFT bits=%d, transform-len=%dK, filter-len=%dK, inbuf-len=%dK, BW=%f\n", bits, transform_len / 1024, filter_2_len / 1024, inbuf_len / 1024, bw);
+	fprintf(stderr, "filter-len=%d, BW=%f\n", filter_2_len, bw);
 	fflush(stderr);
 
 	double* filter_kernel = (double*)pffftd_aligned_malloc(transform_len * sizeof(double)); // filter_kernel is only used in init
@@ -565,40 +532,8 @@ ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* inpu
 	}
 
 	normalize_filter(filter_kernel, filter_2_len, up);
-	
-	// if up is large, might be better off doing
-	// naive convolution
 
-	// how large transform do we really need?
-
-	ISampleProducer* upsampler = nullptr;
-	switch (bits)
-	{
-	case  6: upsampler = new StreamerUpT< 6>(filter_kernel, filter_2_len, up, input); break;
-	case  7: upsampler = new StreamerUpT< 7>(filter_kernel, filter_2_len, up, input); break;
-	case  8: upsampler = new StreamerUpT< 8>(filter_kernel, filter_2_len, up, input); break;
-	case  9: upsampler = new StreamerUpT< 9>(filter_kernel, filter_2_len, up, input); break;
-	case 10: upsampler = new StreamerUpT<10>(filter_kernel, filter_2_len, up, input); break;
-	case 11: upsampler = new StreamerUpT<11>(filter_kernel, filter_2_len, up, input); break;
-	case 12: upsampler = new StreamerUpT<12>(filter_kernel, filter_2_len, up, input); break;
-	case 13: upsampler = new StreamerUpT<13>(filter_kernel, filter_2_len, up, input); break;
-	case 14: upsampler = new StreamerUpT<14>(filter_kernel, filter_2_len, up, input); break;
-	case 15: upsampler = new StreamerUpT<15>(filter_kernel, filter_2_len, up, input); break;
-	case 16: upsampler = new StreamerUpT<16>(filter_kernel, filter_2_len, up, input); break;
-	case 17: upsampler = new StreamerUpT<17>(filter_kernel, filter_2_len, up, input); break;
-	case 18: upsampler = new StreamerUpT<18>(filter_kernel, filter_2_len, up, input); break;
-	case 19: upsampler = new StreamerUpT<19>(filter_kernel, filter_2_len, up, input); break;
-	case 20: upsampler = new StreamerUpT<20>(filter_kernel, filter_2_len, up, input); break;
-	case 21: upsampler = new StreamerUpT<21>(filter_kernel, filter_2_len, up, input); break;
-	case 22: upsampler = new StreamerUpT<22>(filter_kernel, filter_2_len, up, input); break;
-	case 23: upsampler = new StreamerUpT<23>(filter_kernel, filter_2_len, up, input); break;
-
-	default:
-		fprintf(stderr, "requested %d bits of FFT, too much\n", bits);
-		fflush(stderr);
-		assert(false);
-		break;
-	}
+	ISampleProducer* upsampler = new StreamerPoly(filter_kernel, filter_2_len, up, input);
 
 	pffftd_aligned_free(filter_kernel); // filter_kernel is only used in init
 
