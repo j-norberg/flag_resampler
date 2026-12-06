@@ -23,9 +23,7 @@ write audio on stdin/stdout. Build and verify it with the steps under "How do I 
   stages (for example 2x then 16x for 32x) to keep the filters reasonable.
 * Integer downsampling is done with convolution with a filter kernel that band-limits the signal followed by a trivial decimator (just skip N samples for every sample output).  
 * Rational ratios (an upsampling factor up to 32 and a decimation factor up to 512) are handled with a first convolution-step that upsamples (by the numerator) and band-limits, and then a trivial decimation step (the divisor).
-* More uneven ratios (such as 147/320, needed for 96k -> 44k1) are done by first an upsample-and-bandlimit-step to get to 32x and then an interpolating sampler is used based on "Polynomial Interpolators for
-High-Quality Resampling of
-Oversampled Audio" by Olli Niemitalo (2001). The small gain droop of that interpolator is compensated in the last filter stage.
+* More uneven ratios (such as 147/320, needed for 96k -> 44k1) are done by first an upsample-and-bandlimit-step to get to 32x and then an interpolating sampler is used: an 8-point (7th order) Lagrange polynomial through the 32x signal. At 32x oversampling that is flat in the passband (no gain droop) and its error is far below the other errors in the chain.
 * When downsampling, the filter cutoff is placed below the output Nyquist frequency by a margin proportional to the input rate (never less than 0.08 % of the output Nyquist frequency), because the filter transition band is wider (in Hz) at higher rates. This keeps foldback (aliasing) from the region just above the output Nyquist below -100 dB.
 
 

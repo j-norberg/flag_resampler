@@ -15,9 +15,6 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <None Include="..\src\ok_interp.inl">
-      <Filter>Header Files</Filter>
-    </None>
     <None Include="..\src\options.inl">
       <Filter>Source Files</Filter>
     </None>

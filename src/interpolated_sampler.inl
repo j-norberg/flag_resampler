@@ -1,3 +1,37 @@
+// Lagrange interpolation through 8 samples (7th order polynomial), for a signal that is oversampled
+// 32x so that every frequency in it is far below the Nyquist frequency of the buffer. There the
+// passband is flat (no gain droop to compensate) and the error is far below the double precision
+// noise of everything else: worst case about -235 dB for a 20 kHz tone in a 44.1 kHz signal
+// (6 points would be -180 dB there, which shows in the residual).
+//
+// buf[index + 0 .. 7] are the samples at positions -3 .. 4, frac (0 to 1) is the position between
+// the fourth (0) and the fifth (1) of them.
+enum { k_interp_points = 8, k_interp_lead = k_interp_points / 2 - 1 }; // samples in front of position 0
+
+inline double interpolate_lagrange(const double* buf, int mask, int index, double frac)
+{
+	double x[k_interp_points], pre[k_interp_points + 1], suf[k_interp_points + 1];
+	for (int i = 0; i < k_interp_points; ++i)
+		x[i] = frac - (double)(i - k_interp_lead);
+
+	pre[0] = 1.0;
+	for (int i = 0; i < k_interp_points; ++i)
+		pre[i + 1] = pre[i] * x[i];
+
+	suf[k_interp_points] = 1.0;
+	for (int i = k_interp_points - 1; i >= 0; --i)
+		suf[i] = suf[i + 1] * x[i];
+
+	// barycentric weights 1/prod(xi - xj) = (-1)^(n-1-i) / (i! (n-1-i)!)
+	static const double w[k_interp_points] = {
+		-1.0 / 5040.0, 1.0 / 720.0, -1.0 / 240.0, 1.0 / 144.0, -1.0 / 144.0, 1.0 / 240.0, -1.0 / 720.0, 1.0 / 5040.0 };
+
+	double r = 0.0;
+	for (int i = 0; i < k_interp_points; ++i)
+		r += w[i] * pre[i] * suf[i + 1] * buf[(index + i) & mask];
+	return r;
+}
+
 struct InterpolatedSampler : ISampleProducer
 {
 	ISampleProducer* _input;
@@ -5,7 +39,7 @@ struct InterpolatedSampler : ISampleProducer
 	int _out_sr;
 
 	enum {
-		k_bufs = 64, // interpolation only uses 6 samples 
+		k_bufs = 64, // interpolation only uses k_interp_points samples
 		k_mask = k_bufs - 1,
 		k_half = k_bufs >> 1
 	};
@@ -41,10 +75,10 @@ struct InterpolatedSampler : ISampleProducer
 
 		_bufs = new Buf[(size_t)_channel_count];
 
-		// note: induced 2 samples of latency
+		// note: induced k_interp_lead samples of latency
 		// but skip all up to that point
 		int padding = input->get_padding_frame_count();
-		padding -= 2;
+		padding -= k_interp_lead;
 		input->skip_next(padding);
 
 		// fill first half of buffer with actual data
@@ -95,7 +129,7 @@ struct InterpolatedSampler : ISampleProducer
 			// write interleaved
 			for (int c = 0; c < _channel_count; ++c)
 			{
-				buf_interleaved[write_index] = sample_32x_6p_5z(_bufs[c]._b, k_mask, _read_index, frac);
+				buf_interleaved[write_index] = interpolate_lagrange(_bufs[c]._b, k_mask, _read_index, frac);
 				++write_index;
 			}
 

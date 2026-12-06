@@ -20,7 +20,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\src\interpolated_sampler.inl" />
-    <None Include="..\src\ok_interp.inl" />
     <None Include="..\src\tests.inl" />
     <None Include="..\src\options.inl" />
     <None Include="..\src\timer.inl" />
