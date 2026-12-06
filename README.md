@@ -26,7 +26,7 @@ write audio on stdin/stdout. Build and verify it with the steps under "How do I 
 * More uneven ratios (such as 147/320, needed for 96k -> 44k1) are done by first an upsample-and-bandlimit-step to get to 32x and then an interpolating sampler is used based on "Polynomial Interpolators for
 High-Quality Resampling of
 Oversampled Audio" by Olli Niemitalo (2001). The small gain droop of that interpolator is compensated in the last filter stage.
-* When downsampling, the filter cutoff is placed below the output Nyquist frequency by a margin that grows with the input rate, because the filter transition band is wider (in Hz) at higher rates. This keeps foldback (aliasing) from the region just above the output Nyquist below -100 dB.
+* When downsampling, the filter cutoff is placed below the output Nyquist frequency by a margin proportional to the input rate (never less than 0.08 % of the output Nyquist frequency), because the filter transition band is wider (in Hz) at higher rates. This keeps foldback (aliasing) from the region just above the output Nyquist below -100 dB.
 
 
 ### Quality ###
@@ -35,7 +35,7 @@ Quality measurements by "Hydrogen Audio" here:
 https://src.hydrogenaudio.org/compareresults?id1=7ad149e6-7495-493b-a9c0-f9b17d8d8a34
 
 `flag_resampler --test` checks the following at the default quality (`-q 100`) by resampling sines in memory
-(1 to 20 kHz, mono and stereo, many rate pairs including 44.1k<->48k, 96k->44.1k and 192k->44.1k):
+(sines of 1, 5, 10, 15 and 20 kHz, those below 0.45 x the lower rate, over 11 rate pairs including 44.1k<->48k and 96k->44.1k; the foldback check also runs on 48k->44.1k, 96k->48k, 96k->44.1k and 192k->44.1k):
 
 | Check | Limit |
 |-------|-------|
@@ -63,9 +63,10 @@ make
 ```
 
 * The program is written to the repository root: `flag_resampler` (`flag_resampler.exe` on Windows). Intermediate `.o`/`.d` files go there too, `make clean` removes them all.
+* Compiler warnings while building are expected (about 30, from the FFT library and unknown `#pragma warning` lines); the build succeeded if the program was produced. It takes a few seconds.
 * `--test` should end with `all tests passed` and exit code 0 (it takes a few seconds). Exit code 4 means a check failed.
-* The default build uses `-march=native`, so the binary may not run on a different (older) CPU. For a portable build, use `make MARCH=` or for example `make MARCH=-march=x86-64-v2`.
-* The Visual Studio project in vsProj is an alternative to make on Windows.
+* The default build uses `-march=native`, so the binary may not run on a different (older) CPU. For a portable build run `make clean` first, then `make MARCH=` (or for example `make MARCH=-march=x86-64-v2`); changing MARCH does not by itself trigger a rebuild.
+* A Visual Studio project exists in vsProj but is not kept in sync with the sources (at the time of writing it fails to build, error C4996 on `fopen`). Use make.
 
 
 ### Easiest way to use ###
@@ -126,10 +127,11 @@ Clipping: integer formats clamp samples beyond full scale (above 0 dBFS in eithe
 
 #### Notes for scripts and agents ####
 
-* Success is exit code 0. Read the one line of json on stdout for the details (rates, channel count, frame counts, format). A successful run still prints a lot on stderr (filter sizes, progress); that is diagnostics and can be ignored unless the exit code is not 0, then it holds the error message.
+* Success is exit code 0. Read the one line of json on stdout for the details (rates, channel count, frame counts, format). A successful run still prints about ten lines on stderr (filter sizes, timing, and a progress bar only when stderr is a terminal); that is diagnostics and can be ignored unless the exit code is not 0, then it holds the error message.
 * The output file is written during the run. Do not rely on it unless the exit code is 0 (after a failure it may be missing or incomplete).
-* Run time grows with the file length and with how large the filters are. As a rough guide a 2 minute stereo 44.1k -> 48k file takes 1 to 2 seconds on a desktop CPU, and rate ratios that need long filters (large integer upsampling) take longer. For a quick result use a lower `-q`.
+* Run time grows with the file length and with how large the filters are. As a rough guide a 2 minute stereo 44.1k -> 48k file takes 2 seconds on a desktop CPU, roughly 1 second per minute of audio, and rate ratios that need long filters (large integer upsampling) take longer. For a quick result use a lower `-q`.
 * Memory use does not depend on the file length (files are streamed).
+* Exit 0 means the conversion ran to the end; it does not prove the input file was complete (a truncated wav is converted using the length from its header).
 * Use `--overwrite` when re-running a script, otherwise the second run fails with exit code 3.
 
 #### Examples ####
