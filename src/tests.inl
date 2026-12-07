@@ -174,7 +174,7 @@ static int run_tests()
 		{ 32000, 96000, 2 }, // integer up 3x
 		{ 11025, 88200, 1 }, // integer up 8x (chain of two)
 		{ 96000, 48000, 2 }, // integer down 2x, stereo
-		{ 44100, 48000, 1 }, // not rational enough: 32x then the interpolating sampler
+		{ 44100, 48000, 1 }, // not rational enough: 2x then the interpolating sampler
 		{ 48000, 44100, 2 }, // interpolating sampler, stereo
 		{ 96000, 44100, 1 }, // interpolating sampler
 		{ 44100, 96000, 2 }, // interpolating sampler
@@ -182,8 +182,9 @@ static int run_tests()
 		{ 24000, 31000, 1 }, // 31/24, same
 	};
 
-	// test tones, limited to what the lower of the two rates can carry
-	const double freqs[] = { 1000.0, 3000.0, 5000.0, 7000.0, 10000.0, 15000.0, 20000.0 };
+	// test tones, limited to what the lower of the two rates can carry (the highest ones are close to the
+	// top of the passband, where the interpolating sampler has the hardest job)
+	const double freqs[] = { 1000.0, 3000.0, 5000.0, 7000.0, 10000.0, 15000.0, 20000.0, 21000.0, 21500.0 };
 
 	// limits
 	const double k_max_gain_error_db = 5e-7;	// 6e-8 relative (-144 dB), the passband ripple of the filters shows up here
@@ -203,7 +204,7 @@ static int run_tests()
 
 		for (double f : freqs)
 		{
-			if (f > 0.45 * low_sr)
+			if (f > 0.4985 * low_sr)
 				continue;
 
 			SineMeasurement m = measure_sine(c.in_sr, c.out_sr, c.channels, f);

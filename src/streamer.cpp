@@ -309,7 +309,7 @@ struct StreamerPoly : ISampleProducer
 };
 
 #ifndef FLAG_OVERSAMPLE
-#define FLAG_OVERSAMPLE 4 // see interpolated_sampler.inl (an even number, 4 to 8)
+#define FLAG_OVERSAMPLE 2 // see interpolated_sampler.inl (needs a 2x first stage, so an even number)
 #endif
 #include "trivial_decimator.inl"
 #include "interpolated_sampler.inl"

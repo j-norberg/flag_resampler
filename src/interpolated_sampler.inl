@@ -1,18 +1,20 @@
-// Lagrange interpolation through 24 samples (23rd order polynomial), for a signal that is oversampled
-// 4x (see k_oversample), so every frequency in it is below 0.125 x the sample rate of the buffer. There the
-// passband is flat (no gain droop to compensate) and the error is far below the double precision
-// noise of everything else: worst case about -245 dB for a 20 kHz tone in a 44.1 kHz signal.
-// (8 points would need 32x oversampling for that, which makes the whole conversion about 3x slower:
-// the oversampling filters cost far more than the extra interpolation points.)
+// Lagrange interpolation through 72 samples (71st order polynomial), for a signal that is oversampled
+// 2x (see FLAG_OVERSAMPLE in streamer.cpp). There the passband is flat (no gain droop to compensate)
+// and the error is far below the double precision noise of everything else, also for content right
+// up to the Nyquist frequency of the input (0.4996 of its sample rate is the top of the filter
+// passband, which is 0.25 cycles per sample of the 2x signal): worst case about -235 dB.
+// How the error depends on the number of points at 0.25 cycles per sample: 48 points -161 dB,
+// 56 points -186 dB, 64 points -210 dB, 72 points -235 dB. Content that is further below the
+// Nyquist frequency needs far fewer (for 96k -> 44.1k 24 points would do), but one number keeps it simple.
+// A longer interpolator costs much less than the oversampling filters it replaces: 4x oversampling
+// with 24 points was about 70 % slower, 32x with 8 points about 3 times slower, for the same result.
 //
 // The weights only depend on the position, so they are computed once per output frame for all channels.
-// The odd factors 3 and 5 are not used: they have no 2x first stage and the foldback just above the
-// output Nyquist frequency gets worse.
 //
-// buf[index + 0 .. 23] are the samples at positions -11 .. 12, frac (0 to 1) is the position between
-// the twelfth (0) and the thirteenth (1) of them.
+// buf[index + 0 .. 71] are the samples at positions -35 .. 36, frac (0 to 1) is the position between
+// the 36th (0) and the 37th (1) of them.
 #ifndef FLAG_INTERP_POINTS
-#define FLAG_INTERP_POINTS 24
+#define FLAG_INTERP_POINTS 72
 #endif
 enum { k_interp_points = FLAG_INTERP_POINTS, k_interp_lead = k_interp_points / 2 - 1 }; // samples in front of position 0
 
@@ -95,10 +97,12 @@ struct InterpolatedSampler : ISampleProducer
 	int _out_sr;
 
 	enum {
-		k_bufs = 128, // interpolation only uses k_interp_points samples
+		k_bufs = 256, // interpolation only uses k_interp_points samples (at most k_bufs / 2 + 1)
 		k_mask = k_bufs - 1,
 		k_half = k_bufs >> 1
 	};
+
+	static_assert(k_interp_points <= k_bufs / 2 + 1, "the ring buffer is too short for this many points");
 
 	struct Buf {
 		// the first k_interp_points - 1 samples are repeated after the end, so that a window that
