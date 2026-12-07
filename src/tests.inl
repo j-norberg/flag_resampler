@@ -165,6 +165,8 @@ static int run_tests()
 		{ 48000, 44100, 2 }, // interpolating sampler, stereo
 		{ 96000, 44100, 1 }, // interpolating sampler
 		{ 44100, 96000, 2 }, // interpolating sampler
+		{ 48000, 45000, 2 }, // 15/16: too high a factor for the rational path, interpolating sampler
+		{ 24000, 31000, 1 }, // 31/24, same
 	};
 
 	// test tones, limited to what the lower of the two rates can carry
@@ -226,6 +228,8 @@ static int run_tests()
 	struct FoldCase { int in_sr; int out_sr; };
 	const FoldCase fold_cases[] = {
 		{ 48000, 44100 },
+		{ 48000, 40000 }, // 5/6: would fail as a rational ratio
+		{ 48000, 46000 }, // 23/24, same
 		{ 96000, 48000 },
 		{ 96000, 44100 },
 		{ 192000, 44100 },

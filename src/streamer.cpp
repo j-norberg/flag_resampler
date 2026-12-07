@@ -537,6 +537,12 @@ ISampleProducer* make_upsampler_chain(int up, double bw, ISampleProducer* input,
 	return make_integer_upsampler(up, bw, input, quality_percentage, 100000, first_stage_window_beta(quality_percentage));
 }
 
+// Upsampling factors that are worth doing as a rational ratio (upsample, then decimate), see streamer_factory
+static bool rational_factor_ok(int up)
+{
+	return up <= 4 || (up <= 8 && (up % 2) == 0);
+}
+
 ISampleProducer* streamer_factory(ISampleProducer* input, int sr_out, int quality_percentage)
 {
 	int sr_in = input->get_sample_rate();
@@ -569,6 +575,13 @@ ISampleProducer* streamer_factory(ISampleProducer* input, int sr_out, int qualit
 		{
 			if ( (sr_out * decimate) == (sr_in * up))
 			{
+				// A rational ratio with a larger upsampling factor is both slower (the filters run at up times
+				// the input rate) and worse than the interpolated path: factors without a 2x first stage
+				// (5, 7, 11, 23...) have too little foldback rejection. Only plain integer upsampling
+				// (no decimation) is done this way for any factor.
+				if (decimate > 1 && !rational_factor_ok(up))
+					goto interpolated;
+
 				// found rational, very cool, avoids interpolation
 				ISampleProducer* upsampler = make_upsampler_chain(up, bw, input, quality_percentage);
 				if (1 == decimate)
@@ -584,7 +597,7 @@ ISampleProducer* streamer_factory(ISampleProducer* input, int sr_out, int qualit
 		}
 	}
 
-	// interpolated
+interpolated:
 	fprintf(stderr, "Not rational enough: %d / %d (will go through %dx)\n", sr_out, sr_in, (int)FLAG_OVERSAMPLE);
 	return new InterpolatedSampler(sr_out, make_upsampler_chain(FLAG_OVERSAMPLE, bw, input, quality_percentage));
 }
