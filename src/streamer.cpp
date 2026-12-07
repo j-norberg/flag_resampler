@@ -303,6 +303,9 @@ struct StreamerPoly : ISampleProducer
 	}
 };
 
+#ifndef FLAG_OVERSAMPLE
+#define FLAG_OVERSAMPLE 4 // see interpolated_sampler.inl (an even number, 4 to 8)
+#endif
 #include "trivial_decimator.inl"
 #include "interpolated_sampler.inl"
 
@@ -582,8 +585,8 @@ ISampleProducer* streamer_factory(ISampleProducer* input, int sr_out, int qualit
 	}
 
 	// interpolated
-	fprintf(stderr, "Not rational enough: %d / %d (will go through 32x)\n", sr_out, sr_in);
-	return new InterpolatedSampler(sr_out, make_upsampler_chain(32, bw, input, quality_percentage));
+	fprintf(stderr, "Not rational enough: %d / %d (will go through %dx)\n", sr_out, sr_in, (int)FLAG_OVERSAMPLE);
+	return new InterpolatedSampler(sr_out, make_upsampler_chain(FLAG_OVERSAMPLE, bw, input, quality_percentage));
 }
 
 
