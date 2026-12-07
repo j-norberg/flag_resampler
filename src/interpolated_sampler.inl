@@ -50,22 +50,43 @@ inline void lagrange_weights(double* c, double frac)
 		c[i] = w[i] * pre[i] * suf[i + 1];
 }
 
-inline double interpolate_dot(const double* c, const double* buf, int mask, int index)
+// sum of c[i] * p[i] over the k_interp_points samples, p[0 .. k_interp_points - 1] must be readable
+// (no wrap-around, the buffers have a mirrored tail for that)
+#if defined(__AVX2__) && defined(__FMA__)
+#include <immintrin.h>
+static_assert((k_interp_points % 4) == 0, "the SIMD dot product needs a multiple of 4 points");
+inline double interpolate_dot(const double* c, const double* p)
 {
-	double r = 0.0;
-	if ((index & mask) + k_interp_points <= mask + 1)
+	// 3 independent sums to hide the latency of the FMAs
+	__m256d a0 = _mm256_setzero_pd(), a1 = _mm256_setzero_pd(), a2 = _mm256_setzero_pd();
+	int i = 0;
+	for (; i + 12 <= k_interp_points; i += 12)
 	{
-		const double* p = buf + (index & mask);
-		for (int i = 0; i < k_interp_points; ++i)
-			r += c[i] * p[i];
+		a0 = _mm256_fmadd_pd(_mm256_loadu_pd(c + i), _mm256_loadu_pd(p + i), a0);
+		a1 = _mm256_fmadd_pd(_mm256_loadu_pd(c + i + 4), _mm256_loadu_pd(p + i + 4), a1);
+		a2 = _mm256_fmadd_pd(_mm256_loadu_pd(c + i + 8), _mm256_loadu_pd(p + i + 8), a2);
 	}
-	else
-	{
-		for (int i = 0; i < k_interp_points; ++i)
-			r += c[i] * buf[(index + i) & mask];
-	}
-	return r;
+	for (; i < k_interp_points; i += 4)
+		a0 = _mm256_fmadd_pd(_mm256_loadu_pd(c + i), _mm256_loadu_pd(p + i), a0);
+
+	__m256d a = _mm256_add_pd(_mm256_add_pd(a0, a1), a2);
+	__m128d h = _mm_add_pd(_mm256_castpd256_pd128(a), _mm256_extractf128_pd(a, 1));
+	return _mm_cvtsd_f64(_mm_add_sd(h, _mm_unpackhi_pd(h, h)));
 }
+#else
+inline double interpolate_dot(const double* c, const double* p)
+{
+	// 4 independent sums (the compiler can make SIMD of this without fast-math)
+	double r[4] = { 0.0, 0.0, 0.0, 0.0 };
+	int i = 0;
+	for (; i + 4 <= k_interp_points; i += 4)
+		for (int j = 0; j < 4; ++j)
+			r[j] += c[i + j] * p[i + j];
+	for (; i < k_interp_points; ++i)
+		r[0] += c[i] * p[i];
+	return (r[0] + r[1]) + (r[2] + r[3]);
+}
+#endif
 
 struct InterpolatedSampler : ISampleProducer
 {
@@ -80,7 +101,9 @@ struct InterpolatedSampler : ISampleProducer
 	};
 
 	struct Buf {
-		double _b[k_bufs] = { -0.99 }; // fixme should never be visited
+		// the first k_interp_points - 1 samples are repeated after the end, so that a window that
+		// crosses the end of the ring is contiguous
+		double _b[k_bufs + k_interp_points] = { -0.99 }; // fixme should never be visited
 	};
 
 	std::vector<double> _channel_buffer;
@@ -93,6 +116,12 @@ struct InterpolatedSampler : ISampleProducer
 	int _read_index_frac_limit;
 	double _read_index_frac_limit_recip;
 
+	// The fractional position only takes _read_index_frac_limit different values (the output rate over
+	// the greatest common divisor of the rates, 160 for 44.1k -> 48k), so the weights are made once.
+	// With a more unusual rate pair than that the weights are made for every frame.
+	enum { k_max_weight_sets = 2048 };
+	std::vector<double> _weights;
+
 	InterpolatedSampler(int sr, ISampleProducer* input)
 	{
 		_input = input;
@@ -102,9 +131,26 @@ struct InterpolatedSampler : ISampleProducer
 		_read_index = 0;
 
 		_read_index_frac = 0;
-		_read_index_frac_add = input->get_sample_rate();
-		_read_index_frac_limit = sr;
-		_read_index_frac_limit_recip = 1.0 / (double)sr;
+		{
+			// the position is counted in steps of the greatest common divisor of the rates
+			int a = input->get_sample_rate(), b = sr;
+			while (b)
+			{
+				int t = a % b;
+				a = b;
+				b = t;
+			}
+			_read_index_frac_add = input->get_sample_rate() / a;
+			_read_index_frac_limit = sr / a;
+			_read_index_frac_limit_recip = 1.0 / (double)_read_index_frac_limit;
+		}
+
+		if (_read_index_frac_limit <= k_max_weight_sets)
+		{
+			_weights.resize((size_t)_read_index_frac_limit * k_interp_points);
+			for (int i = 0; i < _read_index_frac_limit; ++i)
+				lagrange_weights(&_weights[(size_t)i * k_interp_points], (double)i * _read_index_frac_limit_recip);
+		}
 
 		_channel_buffer.resize((size_t)_channel_count * k_half); // one half-buffer of interleaved input
 
@@ -136,6 +182,7 @@ struct InterpolatedSampler : ISampleProducer
 		{
 			// no need for de-interleave
 			_input->get_next(_bufs[0]._b + ofs, k_half);
+			mirror_head(0, ofs);
 			return;
 		}
 
@@ -145,6 +192,16 @@ struct InterpolatedSampler : ISampleProducer
 		for (int i = 0; i < k_half; ++i)
 			for (size_t c = 0; c < (size_t)_channel_count; ++c)
 				_bufs[c]._b[ofs + i] = *src++;
+
+		for (int c = 0; c < _channel_count; ++c)
+			mirror_head(c, ofs);
+	}
+
+	// keep the copy of the start of the ring after its end up to date
+	void mirror_head(int c, size_t ofs)
+	{
+		if (ofs == 0)
+			memcpy(_bufs[c]._b + k_bufs, _bufs[c]._b, (k_interp_points - 1) * sizeof(double));
 	}
 
 	int get_padding_frame_count() override
@@ -158,16 +215,21 @@ struct InterpolatedSampler : ISampleProducer
 		int write_index = 0;
 		for (int64_t frame_index = 0; frame_index < frame_count; ++frame_index)
 		{
-			// calculate frac (common for all channels)
-			double frac = (double)_read_index_frac * _read_index_frac_limit_recip;
-
-			double coef[k_interp_points];
-			lagrange_weights(coef, frac);
+			// weights (common for all channels)
+			double coef_buf[k_interp_points];
+			const double* coef;
+			if (!_weights.empty())
+				coef = &_weights[(size_t)_read_index_frac * k_interp_points];
+			else
+			{
+				lagrange_weights(coef_buf, (double)_read_index_frac * _read_index_frac_limit_recip);
+				coef = coef_buf;
+			}
 
 			// write interleaved
 			for (int c = 0; c < _channel_count; ++c)
 			{
-				buf_interleaved[write_index] = interpolate_dot(coef, _bufs[c]._b, k_mask, _read_index);
+				buf_interleaved[write_index] = interpolate_dot(coef, _bufs[c]._b + _read_index);
 				++write_index;
 			}
 
