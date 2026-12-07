@@ -1,7 +1,8 @@
 #ifndef WRITER_H
 #define WRITER_H
 
-#include <cstdint> // types
+#include <cstdint>
+#include <vector> // types
 
 // implementation is in main
 #include "dep/dr_wav.h"
@@ -31,7 +32,8 @@ public:
 	};
 
 private:
-	double* _buf_interleaved_f64 = nullptr;
+	double* _buf_planar_f64 = nullptr;	// channel c starts at c * k_writer_buf_frames
+	std::vector<double*> _planes;
 	
 	// for quantization (used for 16 and 24 bit)
 	double* _buf_dither_noise = nullptr;

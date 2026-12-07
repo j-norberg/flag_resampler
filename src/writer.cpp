@@ -210,7 +210,10 @@ Writer::Writer(const char* file_name, int64_t total_frame_count, ISampleProducer
 
 	_state = eActive;
 
-	_buf_interleaved_f64 = new double[(size_t)(k_writer_buf_frames * channel_count)];
+	_buf_planar_f64 = new double[(size_t)(k_writer_buf_frames * channel_count)];
+	_planes.resize((size_t)channel_count);
+	for (int c = 0; c < channel_count; ++c)
+		_planes[(size_t)c] = _buf_planar_f64 + (size_t)c * k_writer_buf_frames;
 
 	_buf_interleaved_quantized = nullptr;
 
@@ -218,6 +221,7 @@ Writer::Writer(const char* file_name, int64_t total_frame_count, ISampleProducer
 	switch (fmt)
 	{
 	case Writer::eFmtDouble:
+		_buf_interleaved_quantized = new uint8_t[(size_t)(k_writer_buf_frames * channel_count * sizeof(double))];
 		break;
 
 	case Writer::eFmtFloat:
@@ -247,7 +251,7 @@ Writer::~Writer()
 	if (_wav != nullptr)
 		drwav_close(_wav);
 
-	delete[] _buf_interleaved_f64;
+	delete[] _buf_planar_f64;
 
 	if (_buf_interleaved_quantized != nullptr)
 		delete[] _buf_interleaved_quantized;
@@ -281,7 +285,7 @@ bool Writer::update()
 	int64_t frame_count = _frame_index - prev_index;
 
 	// read/resample
-	_sample_producer->get_next(_buf_interleaved_f64, frame_count);
+	_sample_producer->get_next(_planes.data(), frame_count);
 
 	//
 	int channel_count = _sample_producer->get_channel_count();
@@ -289,41 +293,49 @@ bool Writer::update()
 	// by default always use the converted buffer
 	void* buffer_to_use = (void*)_buf_interleaved_quantized;
 
-	// straight write, alt. quantize and write
+	// the producer delivers planar data, this is where it is interleaved (and quantized)
+	const double* planar = _buf_planar_f64;
+	const int64_t stride = k_writer_buf_frames;
+
 	switch (_fmt)
 	{
 	case Writer::eFmtDouble:
-		// if double we're already good
-		buffer_to_use = (void*)_buf_interleaved_f64;
+		{
+			double* dest = (double*)_buf_interleaved_quantized;
+			for (int c = 0; c < channel_count; ++c)
+			{
+				const double* src = planar + (int64_t)c * stride;
+				for (int64_t fi = 0; fi < frame_count; ++fi)
+					dest[fi * channel_count + c] = src[fi];
+			}
+		}
 		break;
 
 	case Writer::eFmtFloat:
 		{
 			// double -> float
-			// fixme SSE
 			float* dest = (float*)_buf_interleaved_quantized;
-			int64_t sample_count = frame_count * channel_count;
-			for (int64_t i = 0; i < sample_count; ++i)
+			for (int c = 0; c < channel_count; ++c)
 			{
-				dest[i] = (float)_buf_interleaved_f64[i];
+				const double* src = planar + (int64_t)c * stride;
+				for (int64_t fi = 0; fi < frame_count; ++fi)
+					dest[fi * channel_count + c] = (float)src[fi];
 			}
 		}
 		break;
 
 	case Writer::eFmtInt24Dithered:
 		{
-			// fixme SSE
-			int64_t read_index = 0;
 			uint8_t* dest_char = _buf_interleaved_quantized;
 			for (int64_t fi = 0; fi < frame_count; ++fi)
 			{
 				for (int c = 0; c < channel_count; ++c)
 				{
-					double dn = next_dither(read_index);
-					int32_t q = clamp_24(_buf_interleaved_f64[read_index] + dn);
+					int64_t sample_index = fi * channel_count + c; // the noise is indexed like interleaved data
+					double dn = next_dither(sample_index);
+					int32_t q = clamp_24(planar[(int64_t)c * stride + fi] + dn);
 					write_24(dest_char, q);
 					dest_char += 3;
-					++read_index;
 				}
 			}
 		}
@@ -331,16 +343,14 @@ bool Writer::update()
 
 	case Writer::eFmtInt16Dithered:
 		{
-			// fixme SSE
 			short* dest = (short*)_buf_interleaved_quantized;
-			int64_t index = 0;
 			for (int64_t fi = 0; fi < frame_count; ++fi)
 			{
 				for (int c = 0; c < channel_count; ++c)
 				{
-					double dn = next_dither(index);
-					dest[index] = clamp_short(_buf_interleaved_f64[index] + dn);
-					++index;
+					int64_t sample_index = fi * channel_count + c;
+					double dn = next_dither(sample_index);
+					dest[sample_index] = clamp_short(planar[(int64_t)c * stride + fi] + dn);
 				}
 			}
 		}

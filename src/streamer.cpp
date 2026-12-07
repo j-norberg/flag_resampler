@@ -143,7 +143,7 @@ struct StreamerPoly : ISampleProducer
 		double* out_inter;	// _block * _up output frames, in output order
 	};
 	std::vector<Chan> _ch;
-	std::vector<double> _in_block;
+	std::vector<double*> _in_planes;
 
 	int64_t _out_index;		// into _block * _up
 
@@ -206,7 +206,7 @@ struct StreamerPoly : ISampleProducer
 			memset(c.in_time, 0, (size_t)_n * sizeof(double));
 			c.out_inter = new double[(size_t)_block * (size_t)_up];
 		}
-		_in_block.resize((size_t)_block * (size_t)_channel_count);
+		_in_planes.resize((size_t)_channel_count);
 
 		_out_index = (int64_t)_block * _up; // force the first fill
 
@@ -243,18 +243,15 @@ struct StreamerPoly : ISampleProducer
 	void fill()
 	{
 		const int C = _channel_count;
-		_input->get_next(_in_block.data(), _block);
+		// the input writes the new block straight after the history of each channel
+		for (int c = 0; c < C; ++c)
+			_in_planes[(size_t)c] = _ch[(size_t)c].in_time + _lp;
+		_input->get_next(_in_planes.data(), _block);
 
 		const double scale = 1.0 / (double)_n; // needs to be double here
 		for (int c = 0; c < C; ++c)
 		{
 			Chan& ch = _ch[(size_t)c];
-
-			// de-interleave
-			double* dst = ch.in_time + _lp;
-			const double* src = _in_block.data() + c;
-			for (int i = 0; i < _block; ++i)
-				dst[i] = src[(size_t)i * (size_t)C];
 
 			pffftd_transform(_fft, ch.in_time, ch.in_freq, _work, PFFFTD_FORWARD);
 
@@ -277,17 +274,25 @@ struct StreamerPoly : ISampleProducer
 		_out_index = 0;
 	}
 
-	void get_next(double* buf_interleaved, int64_t frame_count) override
+	void get_next(double* const* planes, int64_t frame_count) override
 	{
 		const int64_t total = (int64_t)_block * _up;
 		const int C = _channel_count;
-		for (int64_t i = 0; i < frame_count; ++i)
+		int64_t done = 0;
+		while (done < frame_count)
 		{
 			if (_out_index >= total)
 				fill();
+
+			int64_t run = total - _out_index;
+			if (run > frame_count - done)
+				run = frame_count - done;
+
 			for (int c = 0; c < C; ++c)
-				*buf_interleaved++ = _ch[(size_t)c].out_inter[_out_index];
-			++_out_index;
+				memcpy(planes[c] + done, _ch[(size_t)c].out_inter + _out_index, (size_t)run * sizeof(double));
+
+			_out_index += run;
+			done += run;
 		}
 	}
 

@@ -45,35 +45,23 @@ public:
 	int get_sample_rate() override { return _sample_rate; }
 	int get_channel_count() override { return _channel_count; }
 	
-	inline void get_next(double* buf_interleaved, int64_t frame_count) override 
+	inline void get_next(double* const* planes, int64_t frame_count) override
 	{
-		// fixme can be simpler/faster
-		int64_t fi = 0;
-		int64_t sample_index = _frame_index * _channel_count;
-		int64_t write_index = 0;
-		for (; fi < frame_count; ++fi)
+		int64_t avail = _frame_count - _frame_index;
+		if (avail < 0)
+			avail = 0;
+		int64_t n = frame_count < avail ? frame_count : avail;
+
+		const double* src = _buf_interleaved + _frame_index * _channel_count;
+		for (int c = 0; c < _channel_count; ++c)
 		{
-			if (_frame_index >= _frame_count)
-				break;
-
-			for (int i = 0; i < _channel_count; ++i)
-			{
-				buf_interleaved[write_index] = _buf_interleaved[sample_index];
-				++sample_index;
-				++write_index;
-			}
-
-			++_frame_index;
+			double* dst = planes[c];
+			for (int64_t i = 0; i < n; ++i)
+				dst[i] = src[i * _channel_count + c];
+			for (int64_t i = n; i < frame_count; ++i)
+				dst[i] = 0; // write 0 beyound end of buffer
 		}
-
-		for (; fi < frame_count; ++fi)
-		{
-			for (int i = 0; i < _channel_count; ++i)
-			{
-				buf_interleaved[write_index] = 0; // write 0 beyound end of buffer
-				++write_index;
-			}
-		}
+		_frame_index += n;
 	}
 
 	inline void skip_next(int64_t frame_count) override 

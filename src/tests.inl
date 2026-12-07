@@ -39,6 +39,19 @@ static std::vector<double> make_sine_interleaved(double freq, int sr, int64_t fr
 	return v;
 }
 
+// the producers are planar, the measurements work on interleaved data
+static void get_next_interleaved(ISampleProducer* producer, double* out, int64_t frames, int channels)
+{
+	std::vector<double> planar((size_t)(frames * channels));
+	std::vector<double*> planes((size_t)channels);
+	for (int c = 0; c < channels; ++c)
+		planes[(size_t)c] = planar.data() + (size_t)c * (size_t)frames;
+	producer->get_next(planes.data(), frames);
+	for (int c = 0; c < channels; ++c)
+		for (int64_t i = 0; i < frames; ++i)
+			out[i * channels + c] = planes[(size_t)c][i];
+}
+
 static SineMeasurement measure_sine(int in_sr, int out_sr, int channels, double freq)
 {
 	SineMeasurement m;
@@ -59,7 +72,7 @@ static SineMeasurement measure_sine(int in_sr, int out_sr, int channels, double 
 
 	const int64_t out_frames = (out_sr * in_frames + (in_sr / 2)) / in_sr;
 	std::vector<double> out((size_t)(out_frames * channels));
-	producer->get_next(out.data(), out_frames);
+	get_next_interleaved(producer.get(), out.data(), out_frames, channels);
 
 	const int64_t margin = (int64_t)out_sr * 2;
 	m.ok = true;
@@ -128,7 +141,7 @@ static double measure_foldback_db(int in_sr, int out_sr, double freq_above_nyqui
 
 	const int64_t out_frames = (out_sr * in_frames + (in_sr / 2)) / in_sr;
 	std::vector<double> out((size_t)out_frames);
-	producer->get_next(out.data(), out_frames);
+	get_next_interleaved(producer.get(), out.data(), out_frames, channels);
 
 	// amplitude of the alias frequency (least squares fit with free phase; sin and cos are not exactly
 	// orthogonal over the window, so the fit solves for both together)

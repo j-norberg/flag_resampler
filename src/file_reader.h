@@ -44,25 +44,6 @@ private:
 	FileReader(const FileReader&); // non construction-copyable
 	FileReader& operator=(const FileReader&); // non copyable
 
-	inline void get_next_internal(double* buf_interleaved)
-	{
-		if (_frame_index >= k_buf_frames)
-		{
-			// if buffered file, read more and restart from start of buffer
-			read_data_from_file(0, k_buf_frames);
-			_frame_index = 0;
-		}
-
-		int64_t read_index = _frame_index * _channel_count;
-		for (int i = 0; i < _channel_count; ++i)
-		{
-			double v = _buf_interleaved_f64[read_index + i];
-			buf_interleaved[i] = v;
-		}
-
-		++_frame_index;
-	}
-
 	inline void skip_next_internal()
 	{
 		if (_frame_index >= k_buf_frames)
@@ -95,14 +76,33 @@ public:
 		return k_half; // always create half a buffer of prediction
 	}
 
-	inline void get_next(double* buf_interleaved, int64_t frame_count)
+	inline void get_next(double* const* planes, int64_t frame_count)
 	{
-		// fixme can in theory be faster
-		// basically just a memcpy until the end of the buffer
-		for (int64_t i = 0; i < frame_count; ++i)
+		// copies (and de-interleaves) up to the end of the buffer at a time
+		int64_t done = 0;
+		while (done < frame_count)
 		{
-			get_next_internal(buf_interleaved);
-			buf_interleaved += _channel_count;
+			if (_frame_index >= k_buf_frames)
+			{
+				// if buffered file, read more and restart from start of buffer
+				read_data_from_file(0, k_buf_frames);
+				_frame_index = 0;
+			}
+
+			int64_t run = k_buf_frames - _frame_index;
+			if (run > frame_count - done)
+				run = frame_count - done;
+
+			const double* src = _buf_interleaved_f64 + _frame_index * _channel_count;
+			for (int c = 0; c < _channel_count; ++c)
+			{
+				double* dst = planes[c] + done;
+				for (int64_t i = 0; i < run; ++i)
+					dst[i] = src[i * _channel_count + c];
+			}
+
+			_frame_index += run;
+			done += run;
 		}
 	}
 

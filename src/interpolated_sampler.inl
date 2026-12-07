@@ -106,7 +106,7 @@ struct InterpolatedSampler : ISampleProducer
 		double _b[k_bufs + k_interp_points] = { -0.99 }; // fixme should never be visited
 	};
 
-	std::vector<double> _channel_buffer;
+	std::vector<double*> _fill_planes;
 
 	Buf* _bufs;
 
@@ -152,7 +152,7 @@ struct InterpolatedSampler : ISampleProducer
 				lagrange_weights(&_weights[(size_t)i * k_interp_points], (double)i * _read_index_frac_limit_recip);
 		}
 
-		_channel_buffer.resize((size_t)_channel_count * k_half); // one half-buffer of interleaved input
+		_fill_planes.resize((size_t)_channel_count);
 
 		_bufs = new Buf[(size_t)_channel_count];
 
@@ -178,20 +178,10 @@ struct InterpolatedSampler : ISampleProducer
 
 	void internal_fill_buffers(size_t ofs)
 	{
-		if (_channel_count < 2)
-		{
-			// no need for de-interleave
-			_input->get_next(_bufs[0]._b + ofs, k_half);
-			mirror_head(0, ofs);
-			return;
-		}
-
-		// read a block (one virtual call) and de-interleave
-		_input->get_next(_channel_buffer.data(), k_half);
-		const double* src = _channel_buffer.data();
-		for (int i = 0; i < k_half; ++i)
-			for (size_t c = 0; c < (size_t)_channel_count; ++c)
-				_bufs[c]._b[ofs + i] = *src++;
+		// the input writes straight into the ring buffers
+		for (int c = 0; c < _channel_count; ++c)
+			_fill_planes[(size_t)c] = _bufs[c]._b + ofs;
+		_input->get_next(_fill_planes.data(), k_half);
 
 		for (int c = 0; c < _channel_count; ++c)
 			mirror_head(c, ofs);
@@ -210,9 +200,8 @@ struct InterpolatedSampler : ISampleProducer
 		return 0;
 	}
 
-	void get_next(double* buf_interleaved, int64_t frame_count) override
+	void get_next(double* const* planes, int64_t frame_count) override
 	{
-		int write_index = 0;
 		for (int64_t frame_index = 0; frame_index < frame_count; ++frame_index)
 		{
 			// weights (common for all channels)
@@ -226,12 +215,8 @@ struct InterpolatedSampler : ISampleProducer
 				coef = coef_buf;
 			}
 
-			// write interleaved
 			for (int c = 0; c < _channel_count; ++c)
-			{
-				buf_interleaved[write_index] = interpolate_dot(coef, _bufs[c]._b + _read_index);
-				++write_index;
-			}
+				planes[c][frame_index] = interpolate_dot(coef, _bufs[c]._b + _read_index);
 
 			// move index
 			_read_index_frac += _read_index_frac_add;

@@ -7,6 +7,7 @@ struct TrivialDecimator : ISampleProducer
 	int _out_sr;
 
 	int _skipFrames;
+	std::vector<double*> _planes_tmp;
 
 	TrivialDecimator(int multiplier, ISampleProducer* input)
 	{
@@ -15,6 +16,7 @@ struct TrivialDecimator : ISampleProducer
 		_out_sr = input->get_sample_rate() / multiplier;
 
 		_skipFrames = multiplier - 1;
+		_planes_tmp.resize((size_t)_channel_count);
 
 		// throw away all padding
 		input->skip_next(input->get_padding_frame_count());
@@ -34,20 +36,21 @@ struct TrivialDecimator : ISampleProducer
 		return 0;
 	}
 
-	void get_next(double* buf_interleaved, int64_t frame_count) override
+	void get_next(double* const* planes, int64_t frame_count) override
 	{
 		if (_skipFrames == 0)
 		{
 			// pass-through (common for integer-upscaling)
-			_input->get_next(buf_interleaved, frame_count);
+			_input->get_next(planes, frame_count);
 			return;
 		}
 
-		for (int i = 0; i < frame_count; ++i)
+		for (int64_t i = 0; i < frame_count; ++i)
 		{
 			// read one frame
-			_input->get_next(buf_interleaved, 1);
-			buf_interleaved += _channel_count;
+			for (int c = 0; c < _channel_count; ++c)
+				_planes_tmp[(size_t)c] = planes[c] + i;
+			_input->get_next(_planes_tmp.data(), 1);
 
 			_input->skip_next(_skipFrames);
 		}
