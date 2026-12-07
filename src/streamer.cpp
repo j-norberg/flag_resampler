@@ -542,10 +542,14 @@ ISampleProducer* make_upsampler_chain(int up, double bw, ISampleProducer* input,
 	return make_integer_upsampler(up, bw, input, quality_percentage, 100000, first_stage_window_beta(quality_percentage));
 }
 
-// Upsampling factors that are worth doing as a rational ratio (upsample, then decimate), see streamer_factory
-static bool rational_factor_ok(int up)
+// A ratio with both an upsampling and a decimation factor (2/3, 6/5, 15/16...) is better done by the
+// interpolated path: the filters of the exact way run at up times the input rate, which is as slow or
+// slower (6/5 and 4/5 about 30 % slower, 23/24 3 times) and gives worse foldback for factors without a
+// 2x first stage (5, 7, 11, 23: -80 to -91 dB). Only the cases that need no interpolation at all stay
+// exact: plain integer upsampling and plain decimation (up == 1), both clearly faster (30-45 %).
+static bool exact_ratio_ok(int up, int decimate)
 {
-	return up <= 4 || (up <= 8 && (up % 2) == 0);
+	return decimate == 1 || up == 1;
 }
 
 ISampleProducer* streamer_factory(ISampleProducer* input, int sr_out, int quality_percentage)
@@ -580,14 +584,10 @@ ISampleProducer* streamer_factory(ISampleProducer* input, int sr_out, int qualit
 		{
 			if ( (sr_out * decimate) == (sr_in * up))
 			{
-				// A rational ratio with a larger upsampling factor is both slower (the filters run at up times
-				// the input rate) and worse than the interpolated path: factors without a 2x first stage
-				// (5, 7, 11, 23...) have too little foldback rejection. Only plain integer upsampling
-				// (no decimation) is done this way for any factor.
-				if (decimate > 1 && !rational_factor_ok(up))
+				if (!exact_ratio_ok(up, decimate))
 					goto interpolated;
 
-				// found rational, very cool, avoids interpolation
+				// found an integer ratio, very cool, avoids interpolation
 				ISampleProducer* upsampler = make_upsampler_chain(up, bw, input, quality_percentage);
 				if (1 == decimate)
 				{
@@ -603,7 +603,7 @@ ISampleProducer* streamer_factory(ISampleProducer* input, int sr_out, int qualit
 	}
 
 interpolated:
-	fprintf(stderr, "Not rational enough: %d / %d (will go through %dx)\n", sr_out, sr_in, (int)FLAG_OVERSAMPLE);
+	fprintf(stderr, "No integer ratio: %d / %d (interpolating sampler, through %dx)\n", sr_out, sr_in, (int)FLAG_OVERSAMPLE);
 	return new InterpolatedSampler(sr_out, make_upsampler_chain(FLAG_OVERSAMPLE, bw, input, quality_percentage));
 }
 

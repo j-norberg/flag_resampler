@@ -239,18 +239,18 @@ static int run_tests()
 {
 	struct Case { int in_sr; int out_sr; int channels; };
 	const Case cases[] = {
-		{ 32000, 48000, 1 }, // rational 3/2 (upsample + trivial decimator)
-		{ 48000, 32000, 2 }, // rational 2/3
+		{ 32000, 48000, 1 }, // 3/2: interpolating sampler
+		{ 48000, 32000, 2 }, // 2/3: interpolating sampler
 		{ 44100, 22050, 1 }, // integer down 2x
 		{ 44100, 88200, 1 }, // integer up 2x
 		{ 32000, 96000, 2 }, // integer up 3x
 		{ 11025, 88200, 1 }, // integer up 8x (chain of two)
 		{ 96000, 48000, 2 }, // integer down 2x, stereo
-		{ 44100, 48000, 1 }, // not rational enough: 2x then the interpolating sampler
+		{ 44100, 48000, 1 }, // no integer ratio: 2x then the interpolating sampler
 		{ 48000, 44100, 2 }, // interpolating sampler, stereo
 		{ 96000, 44100, 1 }, // interpolating sampler
 		{ 44100, 96000, 2 }, // interpolating sampler
-		{ 48000, 45000, 2 }, // 15/16: too high a factor for the rational path, interpolating sampler
+		{ 48000, 45000, 2 }, // 15/16, interpolating sampler
 		{ 24000, 31000, 1 }, // 31/24, same
 	};
 
@@ -314,7 +314,7 @@ static int run_tests()
 	struct FoldCase { int in_sr; int out_sr; };
 	const FoldCase fold_cases[] = {
 		{ 48000, 44100 },
-		{ 48000, 40000 }, // 5/6: would fail as a rational ratio
+		{ 48000, 40000 }, // 5/6: failed (-91 dB) as an exact up/down ratio
 		{ 48000, 46000 }, // 23/24, same
 		{ 96000, 48000 },
 		{ 96000, 44100 },
