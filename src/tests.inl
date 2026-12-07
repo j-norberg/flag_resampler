@@ -120,6 +120,78 @@ static SineMeasurement measure_sine(int in_sr, int out_sr, int channels, double 
 	return m;
 }
 
+// Impulse response: a single sample of 1.0 in the middle of a silent mono signal. The converters are
+// linear phase, so the response is symmetric around the position the impulse moves to, which gives
+//
+//   centroid error  the energy centre of the output minus the ideal position (impulse position times
+//                   out_sr / in_sr), in output samples: the group delay, for all frequencies at once
+//   asymmetry       largest difference between the samples k steps before and after the ideal position
+//                   relative to the peak (only measured when that position is a whole sample)
+//
+// "aligned" puts the impulse where the ideal position is a whole sample, otherwise it lands in between.
+struct ImpulseMeasurement
+{
+	double centroid_error = 0;	// output samples
+	double asymmetry = 0;		// relative to the peak, 0 if not measured
+	bool ok = false;
+};
+
+static ImpulseMeasurement measure_impulse(int in_sr, int out_sr, bool aligned)
+{
+	ImpulseMeasurement m;
+
+	const int64_t in_frames = (int64_t)in_sr * 4;
+	int64_t g = in_sr, b = out_sr;
+	while (b)
+	{
+		int64_t t = g % b;
+		g = b;
+		b = t;
+	}
+	const int64_t step = in_sr / g; // impulse positions that are a multiple of this land on a whole output sample
+	int64_t t0 = (in_frames / 2 / step) * step;
+	if (!aligned && step > 1)
+		t0 += 1;
+
+	std::vector<double> in((size_t)in_frames, 0.0);
+	in[(size_t)t0] = 1.0;
+
+	std::unique_ptr<ISampleProducer> producer(streamer_factory(new MemoryReader(in, in_sr, 1), out_sr, 100));
+	if (!producer)
+		return m;
+	producer->skip_next(producer->get_padding_frame_count());
+
+	const int64_t out_frames = (out_sr * in_frames + (in_sr / 2)) / in_sr;
+	std::vector<double> out((size_t)out_frames);
+	get_next_interleaved(producer.get(), out.data(), out_frames, 1);
+
+	const double ideal = (double)t0 * (double)out_sr / (double)in_sr;
+
+	double sum_w = 0, sum_wx = 0, peak = 0;
+	for (int64_t i = 0; i < out_frames; ++i)
+	{
+		double v = out[(size_t)i];
+		sum_w += v * v;
+		sum_wx += v * v * (double)i;
+		if (fabs(v) > peak)
+			peak = fabs(v);
+	}
+	m.centroid_error = sum_wx / sum_w - ideal;
+
+	if (aligned)
+	{
+		const int64_t c = (int64_t)llround(ideal);
+		const int64_t reach = 20000;
+		double worst = 0;
+		for (int64_t k = 1; k < reach && c - k >= 0 && c + k < out_frames; ++k)
+			worst = fmax(worst, fabs(out[(size_t)(c + k)] - out[(size_t)(c - k)]));
+		m.asymmetry = worst / peak;
+	}
+
+	m.ok = true;
+	return m;
+}
+
 // Foldback (aliasing) near the output Nyquist: a sine slightly above the output Nyquist frequency
 // folds to (out_sr - freq) if the filter lets it through. Returns the level of that frequency in the
 // output relative to the input level in dB (-400 if the converter could not be created).
@@ -271,8 +343,39 @@ static int run_tests()
 			++failures;
 	}
 
-	fprintf(stderr, "limits: gain %.1e dB, timing %.4f samples, residual %.0f dB, foldback %.0f dB\n",
-		k_max_gain_error_db, k_max_timing_samples, k_max_residual_db, k_max_foldback_db);
+	// impulse response: group delay and symmetry (linear phase)
+	const double k_max_impulse_centroid_samples = 1e-6;
+	const double k_max_impulse_asymmetry = 1e-9;
+	struct ImpulseCase { int in_sr; int out_sr; };
+	const ImpulseCase impulse_cases[] = {
+		{ 44100, 48000 },
+		{ 48000, 44100 },
+		{ 96000, 44100 },
+		{ 44100, 96000 },
+		{ 48000, 32000 },
+		{ 32000, 48000 },
+		{ 48000, 45000 },
+		{ 192000, 44100 },
+		{ 96000, 48000 },
+		{ 44100, 88200 },
+	};
+
+	for (const ImpulseCase& c : impulse_cases)
+	{
+		ImpulseMeasurement a = measure_impulse(c.in_sr, c.out_sr, true);
+		ImpulseMeasurement f = measure_impulse(c.in_sr, c.out_sr, false);
+		bool ok = a.ok && f.ok
+			&& fabs(a.centroid_error) <= k_max_impulse_centroid_samples
+			&& fabs(f.centroid_error) <= k_max_impulse_centroid_samples
+			&& a.asymmetry <= k_max_impulse_asymmetry;
+		fprintf(stderr, "test %6d -> %6d: impulse centroid error %+.1e / %+.1e smp (aligned / between), asymmetry %.1e  %s\n",
+			c.in_sr, c.out_sr, a.centroid_error, f.centroid_error, a.asymmetry, ok ? "ok" : "FAIL");
+		if (!ok)
+			++failures;
+	}
+
+	fprintf(stderr, "limits: gain %.1e dB, timing %.4f samples, residual %.0f dB, foldback %.0f dB, impulse centroid %.0e samples, impulse asymmetry %.0e\n",
+		k_max_gain_error_db, k_max_timing_samples, k_max_residual_db, k_max_foldback_db, k_max_impulse_centroid_samples, k_max_impulse_asymmetry);
 	if (failures == 0)
 		fputs("all tests passed\n", stderr);
 	else

@@ -42,6 +42,8 @@ https://src.hydrogenaudio.org/compareresults?id1=e7edd41d-14ee-41f5-ac11-3a7d9fd
 | timing offset (delay) | within 0.001 samples |
 | residual (noise, distortion, aliasing, relative to the signal) | below -200 dB |
 | foldback of a tone 2 to 20 Hz above the output Nyquist frequency | below -100 dB |
+| impulse response (a single sample, 10 rate pairs, impulse on and between output samples): group delay | energy centre within 1e-6 samples of the ideal position (measured about 2e-9) |
+| impulse response: symmetry (linear phase) | mirrored samples within 1e-9 of the peak (measured about 1e-12) |
 
 Lower `-q` values use shorter filters. They are faster, but those limits are not guaranteed (the transition band
 is wider, so gain near Nyquist and foldback are worse).
