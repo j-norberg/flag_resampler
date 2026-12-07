@@ -337,34 +337,37 @@ void normalize_filter(double* filter_kernel, int filter_len, int up)
 #if 1
 	for (int phase = 0; phase < up; ++phase)
 	{
-		double sum = 0.0;
+		// long double: with double the sum of ~18000 taps is only good to about 1e-14, and the gain
+		// difference between the phases shows up as an image of the passband mirrored around half the
+		// filter's sample rate (-285 dB, at 74-96 kHz for the 2x first stage of 96k -> 44.1k)
+		long double sum = 0.0L;
 		for (int i = phase; i < filter_len; i += up)
 			sum += filter_kernel[i];
 
-		double mul = 1.0 / sum;
+		long double mul = 1.0L / sum;
 
 		//uint64_t* mul_p = (uint64_t*)&mul;
 		//printf("phase=%i/%i, mul=%g %llx\n", phase, up, mul, *mul_p);
 
 		for (int i = phase; i < filter_len; i += up)
-			filter_kernel[i] *= mul;
+			filter_kernel[i] = (double)((long double)filter_kernel[i] * mul);
 	}
 #endif
 
 #if 1
 	// finally full normalize
 	{
-		double sum = 0.0;
+		long double sum = 0.0L;
 		for (int i = 0; i < filter_len; ++i)
 			sum += filter_kernel[i];
 
-		double mul = (double)up / sum;
+		long double mul = (long double)up / sum;
 
 		// uint64_t* mul_p = (uint64_t*)&mul;
 		// printf("FINAL, mul=%g %llx\n", mul, *mul_p);
 
 		for (int i = 0; i < filter_len; ++i)
-			filter_kernel[i] *= mul;
+			filter_kernel[i] = (double)((long double)filter_kernel[i] * mul);
 	}
 #endif
 
