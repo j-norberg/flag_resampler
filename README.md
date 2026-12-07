@@ -128,7 +128,7 @@ Clipping: integer formats clamp samples beyond full scale (above 0 dBFS in eithe
 
 * Success is exit code 0. Read the one line of json on stdout for the details (rates, channel count, frame counts, format). A successful run still prints about ten lines on stderr (filter sizes, timing, and a progress bar only when stderr is a terminal); that is diagnostics and can be ignored unless the exit code is not 0, then it holds the error message.
 * The output file is written during the run. Do not rely on it unless the exit code is 0 (after a failure it may be missing or incomplete).
-* Run time grows with the file length and with how large the filters are. As a rough guide a 2 minute stereo 44.1k -> 48k file takes 2 seconds on a desktop CPU, roughly 1 second per minute of audio, and rate ratios that need long filters (large integer upsampling) take longer. For a quick result use a lower `-q`.
+* Run time grows with the file length and with how large the filters are. As a rough guide a 2 minute stereo 44.1k -> 48k file takes about 0.6 seconds on a desktop CPU, roughly 0.3 seconds per minute of audio, and rate ratios that need long filters (large integer upsampling) take longer. For a quick result use a lower `-q`.
 * Memory use does not depend on the file length (files are streamed).
 * Exit 0 means the conversion ran to the end; it does not prove the input file was complete (a truncated wav is converted using the length from its header).
 * Use `--overwrite` when re-running a script, otherwise the second run fails with exit code 3.
