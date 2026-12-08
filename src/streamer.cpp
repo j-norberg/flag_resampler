@@ -13,6 +13,7 @@
 
 #define _USE_MATH_DEFINES
 #include <math.h> // for M_PI
+#include <cmath> // for std::fma
 
 #include <limits> // for epsilon
 
