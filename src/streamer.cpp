@@ -424,12 +424,6 @@ void create_filter_self_convolved(double* out_kernel_buffer, int len1, int trans
 
 ISampleProducer* make_integer_upsampler(int up, double bw, ISampleProducer* input, int quality_percentage, int limit, double kaiser_beta)
 {
-	if (quality_percentage < 1)
-		fputs("ERROR\n", stderr);
-
-	if (quality_percentage > 100)
-		fputs("ERROR\n", stderr);
-
 	// formula to deal with BW-limiting and upsampling
 	int filter_1_half_len = 500 + up * 500;
 	// filter_1_half_len = 1000 + up * 1000; // no amplification at nyqvist
@@ -521,12 +515,8 @@ ISampleProducer* make_upsampler_pair(int up1, int up2, double bw, ISampleProduce
 
 ISampleProducer* make_upsampler_chain(int up, double bw, ISampleProducer* input, int quality_percentage)
 {
-	// special case 1,2,3
-	if (up < 4)
-		return make_integer_upsampler(up, bw, input, quality_percentage, 100000, first_stage_window_beta(quality_percentage));
-
 	// try split in 2
-	int factors[] = { 2,3,5,7 };
+	int factors[] = { 2,3,5 };
 	int fcount = sizeof(factors) / sizeof(int);
 	for (int i = 0 ; i < fcount; ++i)
 	{

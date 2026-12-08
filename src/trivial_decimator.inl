@@ -38,13 +38,6 @@ struct TrivialDecimator : ISampleProducer
 
 	void get_next(double* const* planes, int64_t frame_count) override
 	{
-		if (_skipFrames == 0)
-		{
-			// pass-through (common for integer-upscaling)
-			_input->get_next(planes, frame_count);
-			return;
-		}
-
 		for (int64_t i = 0; i < frame_count; ++i)
 		{
 			// read one frame

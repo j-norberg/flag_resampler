@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <iostream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -169,12 +168,6 @@ ExitCode perform_conversion(const std::string& out_file, int out_sr, int quality
 	else
 	{
 		streamer.reset(streamer_factory(owned_reader.release(), out_sr, quality));
-	}
-
-	if (!streamer)
-	{
-		fputs("error: can not create converter?\n", stderr);
-		return ExitError;
 	}
 
 	Writer writer(out_file.c_str(), out_frame_count, streamer.get(), format);

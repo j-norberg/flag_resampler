@@ -12,7 +12,6 @@ class FileReader : public ISampleProducer
 {
 	enum {
 		k_buf_frames = 4 * 1024, // the longer this is the longer the "prediction" is
-		k_mask = k_buf_frames-1,
 		k_half = k_buf_frames / 2
 	};
 

@@ -98,7 +98,6 @@ struct InterpolatedSampler : ISampleProducer
 
 	enum {
 		k_bufs = 256, // interpolation only uses k_interp_points samples (at most k_bufs / 2 + 1)
-		k_mask = k_bufs - 1,
 		k_half = k_bufs >> 1
 	};
 
