@@ -566,6 +566,13 @@ ISampleProducer* streamer_factory(ISampleProducer* input, int sr_out, int qualit
 		if (margin < min_margin)
 			margin = min_margin;
 		bw = (nyq_out - margin) / (0.5 * (double)sr_in); // relative to the input Nyquist
+
+		// Band limit only (see the end of this function): a little more margin, see k_band_limit_beta
+		if (bw <= 0.5)
+		{
+			margin = 4.0e-4 * (double)sr_in;
+			bw = (nyq_out - margin) / (0.5 * (double)sr_in);
+		}
 	}
 
 	// try and find integer ratio (too high becomes very expensive)
@@ -600,6 +607,16 @@ interpolated:
 	// upsampling (twice the filtering, twice the samples to interpolate) is left out.
 	const int oversample = (bw <= 0.5) ? 1 : (int)FLAG_OVERSAMPLE;
 	fprintf(stderr, "No integer ratio: %d / %d (interpolating sampler, through %dx)\n", sr_out, sr_in, oversample);
+	if (oversample == 1)
+	{
+		// A higher beta than the 2x first stage uses (14): the stopband just above the output Nyquist
+		// frequency is deeper, at the price of a wider transition. Seen in the sweep spectrogram of the
+		// benchmark (1 to 44 kHz at 96 kHz to 44.1 kHz): the sweep keeps leaking out for a moment after it
+		// passes Nyquist, and 26 leaks about as little as the 2x stage did (14: more, 30 and up: foldback
+		// tone just above Nyquist gets worse than -100 dB).
+		const double k_band_limit_beta = (quality_percentage >= 90) ? 26.0 : 0.0;
+		return new InterpolatedSampler(sr_out, make_integer_upsampler(1, bw, input, quality_percentage, 100000, k_band_limit_beta));
+	}
 	return new InterpolatedSampler(sr_out, make_upsampler_chain(oversample, bw, input, quality_percentage));
 }
 
