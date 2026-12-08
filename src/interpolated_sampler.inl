@@ -1,20 +1,23 @@
-// Lagrange interpolation through 72 samples (71st order polynomial), for a signal that is oversampled
+// Lagrange interpolation through 96 samples (95th order polynomial), for a signal that is oversampled
 // 2x (see FLAG_OVERSAMPLE in streamer.cpp). There the passband is flat (no gain droop to compensate)
 // and the error is far below the double precision noise of everything else, also for content right
 // up to the Nyquist frequency of the input (0.4996 of its sample rate is the top of the filter
-// passband, which is 0.25 cycles per sample of the 2x signal): worst case about -235 dB.
+// passband, which is 0.25 cycles per sample of the 2x signal): about -310 dB, the noise floor of double precision.
 // How the error depends on the number of points at 0.25 cycles per sample: 48 points -161 dB,
-// 56 points -186 dB, 64 points -210 dB, 72 points -235 dB. Content that is further below the
+// 56 points -186 dB, 64 points -210 dB, 72 points -235 dB, 80 points -260 dB, 88 points -285 dB,
+// 96 points -310 dB (about 3 dB per point). With 72 points this showed up as narrow spikes (-244 dB, falling
+// to -271 dB by 240 kHz) at 66, 110, 154, 198 and 242 kHz) in the frequency response of 44.1k -> 48k:
+// the images of the top of the passband around multiples of 88.2 kHz. Content that is further below the
 // Nyquist frequency needs far fewer (for 96k -> 44.1k 24 points would do), but one number keeps it simple.
 // A longer interpolator costs much less than the oversampling filters it replaces: 4x oversampling
 // with 24 points was about 70 % slower, 32x with 8 points about 3 times slower, for the same result.
 //
 // The weights only depend on the position, so they are computed once per output frame for all channels.
 //
-// buf[index + 0 .. 71] are the samples at positions -35 .. 36, frac (0 to 1) is the position between
-// the 36th (0) and the 37th (1) of them.
+// buf[index + 0 .. 95] are the samples at positions -47 .. 48, frac (0 to 1) is the position between
+// the 48th (0) and the 49th (1) of them.
 #ifndef FLAG_INTERP_POINTS
-#define FLAG_INTERP_POINTS 72
+#define FLAG_INTERP_POINTS 96
 #endif
 enum { k_interp_points = FLAG_INTERP_POINTS, k_interp_lead = k_interp_points / 2 - 1 }; // samples in front of position 0
 
