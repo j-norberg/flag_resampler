@@ -594,8 +594,13 @@ ISampleProducer* streamer_factory(ISampleProducer* input, int sr_out, int qualit
 	}
 
 interpolated:
-	fprintf(stderr, "No integer ratio: %d / %d (interpolating sampler, through %dx)\n", sr_out, sr_in, (int)FLAG_OVERSAMPLE);
-	return new InterpolatedSampler(sr_out, make_upsampler_chain(FLAG_OVERSAMPLE, bw, input, quality_percentage));
+	// The interpolator needs its input to be band limited to at most 0.25 cycles per sample (see
+	// interpolated_sampler.inl). The filter cutoff is bw * 0.5 cycles per sample of the input, so when
+	// downsampling by about 2 or more (96k -> 44.1k) the band limit is all that is needed, and the 2x
+	// upsampling (twice the filtering, twice the samples to interpolate) is left out.
+	const int oversample = (bw <= 0.5) ? 1 : (int)FLAG_OVERSAMPLE;
+	fprintf(stderr, "No integer ratio: %d / %d (interpolating sampler, through %dx)\n", sr_out, sr_in, oversample);
+	return new InterpolatedSampler(sr_out, make_upsampler_chain(oversample, bw, input, quality_percentage));
 }
 
 

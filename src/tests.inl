@@ -557,6 +557,9 @@ static int run_tests()
 		{ 44100, 48000, 1 }, // no integer ratio: 2x then the interpolating sampler
 		{ 48000, 44100, 2 }, // interpolating sampler, stereo
 		{ 96000, 44100, 1 }, // interpolating sampler
+		{ 96000, 40000, 2 }, // 12/5: band limit only (no 2x first stage), interpolating sampler
+		{ 88200, 32000, 1 }, // same, 441/160
+		{ 176400, 48000, 2 }, // 40/147, same
 		{ 44100, 96000, 2 }, // interpolating sampler
 		{ 48000, 45000, 2 }, // 15/16, interpolating sampler
 		{ 24000, 31000, 1 }, // 31/24, same
@@ -627,6 +630,8 @@ static int run_tests()
 		{ 96000, 48000 },
 		{ 96000, 44100 },
 		{ 192000, 44100 },
+		{ 96000, 40000 },
+		{ 176400, 48000 },
 	};
 	const double fold_offsets_hz[] = { 2.0, 5.0, 10.0, 20.0 };
 	const double k_max_foldback_db = -100.0;
@@ -664,6 +669,7 @@ static int run_tests()
 		{ 32000, 48000 },
 		{ 48000, 45000 },
 		{ 192000, 44100 },
+		{ 96000, 40000 },
 		{ 96000, 48000 },
 		{ 44100, 88200 },
 	};

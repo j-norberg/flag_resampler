@@ -1,5 +1,7 @@
-// Lagrange interpolation through 96 samples (95th order polynomial), for a signal that is oversampled
-// 2x (see FLAG_OVERSAMPLE in streamer.cpp). There the passband is flat (no gain droop to compensate)
+// Lagrange interpolation through 96 samples (95th order polynomial), for a signal that is band limited to
+// 0.25 cycles per sample or less: oversampled 2x (see FLAG_OVERSAMPLE in streamer.cpp), or, when
+// downsampling by about 2 or more (96k -> 44.1k), just band limited to below the output Nyquist frequency.
+// There the passband is flat (no gain droop to compensate)
 // and the error is far below the double precision noise of everything else, also for content right
 // up to the Nyquist frequency of the input (0.4996 of its sample rate is the top of the filter
 // passband, which is 0.25 cycles per sample of the 2x signal): about -310 dB, the noise floor of double precision.
@@ -8,7 +10,7 @@
 // 96 points -310 dB (about 3 dB per point). With 72 points this showed up as narrow spikes (-244 dB, falling
 // to -271 dB by 240 kHz) at 66, 110, 154, 198 and 242 kHz) in the frequency response of 44.1k -> 48k:
 // the images of the top of the passband around multiples of 88.2 kHz. Content that is further below the
-// Nyquist frequency needs far fewer (for 96k -> 44.1k 24 points would do), but one number keeps it simple.
+// Nyquist frequency needs far fewer (a signal at 0.1 cycles per sample would do with 24 points), but one number keeps it simple.
 // A longer interpolator costs much less than the oversampling filters it replaces: 4x oversampling
 // with 24 points was about 70 % slower, 32x with 8 points about 3 times slower, for the same result.
 //
