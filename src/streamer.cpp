@@ -316,8 +316,64 @@ struct StreamerPoly : ISampleProducer
 
 
 
-// maybe normalize each phase?
-// or just the whole kernel
+// Double-double arithmetic (a value is hi + lo, with |lo| <= half an ulp of hi, about 32 digits) for
+// the normalization of the kernels. It only needs IEEE double and std::fma, so it gives the same result
+// with every compiler, which long double does not (it is just a double with MSVC and on Apple Silicon).
+// It must not be built with -ffast-math (or anything else that reassociates additions), and on 32 bit
+// x86 it needs SSE2 math (no x87 excess precision).
+struct DoubleDouble
+{
+	double hi;
+	double lo;
+};
+
+// a + b exactly as hi + lo (Knuth's two-sum)
+static inline DoubleDouble two_sum(double a, double b)
+{
+	const double s = a + b;
+	const double bb = s - a;
+	return { s, (a - (s - bb)) + (b - bb) };
+}
+
+// hi + lo renormalized, needs |a| >= |b| (or a == 0)
+static inline DoubleDouble fast_two_sum(double a, double b)
+{
+	const double s = a + b;
+	return { s, b - (s - a) };
+}
+
+static inline DoubleDouble dd_add(DoubleDouble a, double b)
+{
+	const DoubleDouble s = two_sum(a.hi, b);
+	return fast_two_sum(s.hi, s.lo + a.lo);
+}
+
+// 1 / a, one Newton step from the double precision reciprocal (good to about 1e-32)
+static inline DoubleDouble dd_reciprocal(DoubleDouble a)
+{
+	const double m0 = 1.0 / a.hi;
+	const double p = a.hi * m0;
+	// 1 - a * m0, where 1 - p is exact (p is within a few ulp of 1)
+	const double r = ((1.0 - p) - std::fma(a.hi, m0, -p)) - a.lo * m0;
+	return fast_two_sum(m0, m0 * r);
+}
+
+// x * m rounded to double once (instead of twice, x * m.hi and then adding the rest)
+static inline double dd_scale(double x, DoubleDouble m)
+{
+	const double p = x * m.hi;
+	const double e = std::fma(x, m.hi, -p); // the rounding error of p, exact
+	return p + (e + x * m.lo);
+}
+
+// Gives every polyphase phase of the kernel the same gain (1). The windowed sinc is not exactly 1 by
+// itself: the window leaves a passband ripple, and the phases differ by about the stopband level. This
+// also makes the gain of the whole kernel exactly up, so the whole kernel needs no normalization.
+//
+// This is done in double-double (see above) and every tap is rounded to double once. With plain double
+// the sum of ~18000 taps is only good to about 1e-14, and the gain difference between the phases shows
+// up as an image of the passband mirrored around half the filter's sample rate (-285 dB, at 74-96 kHz
+// for the 2x first stage of 96k -> 44.1k).
 void normalize_filter(double* filter_kernel, int filter_len, int up)
 {
 #if 0
@@ -334,43 +390,16 @@ void normalize_filter(double* filter_kernel, int filter_len, int up)
 	}
 #endif
 
-#if 1
 	for (int phase = 0; phase < up; ++phase)
 	{
-		// long double: with double the sum of ~18000 taps is only good to about 1e-14, and the gain
-		// difference between the phases shows up as an image of the passband mirrored around half the
-		// filter's sample rate (-285 dB, at 74-96 kHz for the 2x first stage of 96k -> 44.1k)
-		long double sum = 0.0L;
+		DoubleDouble sum = { 0.0, 0.0 };
 		for (int i = phase; i < filter_len; i += up)
-			sum += filter_kernel[i];
+			sum = dd_add(sum, filter_kernel[i]);
 
-		long double mul = 1.0L / sum;
-
-		//uint64_t* mul_p = (uint64_t*)&mul;
-		//printf("phase=%i/%i, mul=%g %llx\n", phase, up, mul, *mul_p);
-
+		const DoubleDouble mul = dd_reciprocal(sum);
 		for (int i = phase; i < filter_len; i += up)
-			filter_kernel[i] = (double)((long double)filter_kernel[i] * mul);
+			filter_kernel[i] = dd_scale(filter_kernel[i], mul);
 	}
-#endif
-
-#if 1
-	// finally full normalize
-	{
-		long double sum = 0.0L;
-		for (int i = 0; i < filter_len; ++i)
-			sum += filter_kernel[i];
-
-		long double mul = (long double)up / sum;
-
-		// uint64_t* mul_p = (uint64_t*)&mul;
-		// printf("FINAL, mul=%g %llx\n", mul, *mul_p);
-
-		for (int i = 0; i < filter_len; ++i)
-			filter_kernel[i] = (double)((long double)filter_kernel[i] * mul);
-	}
-#endif
-
 }
 
 void create_filter_self_convolved(double* out_kernel_buffer, int len1, int transform_size, double bw, double up, double kaiser_beta)
