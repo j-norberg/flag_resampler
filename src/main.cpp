@@ -217,28 +217,6 @@ ExitCode perform_conversion(const std::string& out_file, int out_sr, int quality
 	return ExitSuccess;
 }
 
-std::vector<double> generate_sine_sweep(
-	double start_freq = 20.0,
-	double end_freq = 48000.0,
-	double duration = 10.0,
-	double sample_rate = 96000.0)
-{
-	const size_t numSamples = static_cast<size_t>(duration * sample_rate);
-	std::vector<double> sweep(numSamples);
-
-	// Rate of frequency increase per second
-	const double chirp_rate = (end_freq - start_freq) / duration;
-
-	for (size_t i = 0; i < numSamples; ++i)
-	{
-		const double t = static_cast<double>(i) / sample_rate;
-		const double phase = 2.0 * M_PI * (start_freq * t + 0.5 * chirp_rate * t * t);
-		sweep[i] = std::cos(phase);
-	}
-
-	return sweep;
-}
-
 #include "tests.inl"
 
 // fixme maybe other tools, like generate sweeps?

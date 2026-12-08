@@ -9,7 +9,7 @@
 #include <vector>
 #include <cassert>
 #include <cstring> // for memset
-#include <string> // for debugging
+#include <cstdio>
 
 #define _USE_MATH_DEFINES
 #include <math.h> // for M_PI
@@ -20,7 +20,6 @@
 #include "streamer.h"
 #include "sample_producer.h"
 
-#include "writer.h" // for simple write mono
 
 
 // hamming is bad
@@ -28,20 +27,6 @@
 // Dolph–Chebyshev window
 // Generalized adaptive polynomial (GAP) window
 
-#if 0
-// blackman
-inline double win_function(double p)
-{
-	double v =
-		+ 0.42
-		- 0.50 * cos(p * M_PI * 2.0) +
-		+ 0.08 * cos(p * M_PI * 4.0);
-	return v;
-}
-#endif
-
-
-#if 1
 //_blackman_nuttall
 inline double win_function(double p)
 {
@@ -53,7 +38,6 @@ inline double win_function(double p)
 
 	return v;
 }
-#endif
 
 // Kaiser window, 1 in the middle and 1/I0(beta) at the ends (p is 0..1)
 static double bessel_i0(double x)
@@ -377,20 +361,6 @@ static inline double dd_scale(double x, DoubleDouble m)
 // for the 2x first stage of 96k -> 44.1k).
 void normalize_filter(double* filter_kernel, int filter_len, int up)
 {
-#if 0
-	// ensure symmetry
-	{
-		int a = 0;
-		int b = filter_len - 1;
-		for (; a < b; ++a, --b)
-		{
-			double diff = (filter_kernel[a] - filter_kernel[b]);
-			if (fabs(diff) > 0.000001)
-				fputs("no symmetry, internal bug\n", stderr);
-		}
-	}
-#endif
-
 	for (int phase = 0; phase < up; ++phase)
 	{
 		DoubleDouble sum = { 0.0, 0.0 };
@@ -551,7 +521,6 @@ ISampleProducer* make_upsampler_pair(int up1, int up2, double bw, ISampleProduce
 
 ISampleProducer* make_upsampler_chain(int up, double bw, ISampleProducer* input, int quality_percentage)
 {
-#if 1
 	// special case 1,2,3
 	if (up < 4)
 		return make_integer_upsampler(up, bw, input, quality_percentage, 100000, first_stage_window_beta(quality_percentage));
@@ -569,7 +538,6 @@ ISampleProducer* make_upsampler_chain(int up, double bw, ISampleProducer* input,
 		if ((up % f) == 0)
 			return make_upsampler_pair(f, up / f, bw, input, quality_percentage);
 	}
-#endif
 
 	// need to use HQ for whole thing
 	return make_integer_upsampler(up, bw, input, quality_percentage, 100000, first_stage_window_beta(quality_percentage));

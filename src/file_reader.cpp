@@ -105,17 +105,6 @@ namespace predict_tuning
 // history_count = how many samples of history we have (starting at 0) counting to the past
 void predict(BufWriter& predicted, BufReader& history, int fill_count, int history_count)
 {
-#if 0
-	// force extending last sample
-	{
-		double v = history.read(0);
-		for (int i = 0; i < fill_count; ++i)
-			predicted.write(i, v);	// write
-
-		return;
-	}
-#endif
-
 	// limit based on a small value on a cd
 	double limit = predict_tuning::k_quiet_limit;
 
@@ -261,11 +250,6 @@ void UpConvertInt(double* dest, const int* source, size_t count)
 		v *= recip;
 		dest[i] = v;
 	}
-}
-
-bool FileReader::is_flac() const
-{
-	return _impl->_flac != nullptr;
 }
 
 // guaranteed to not read more than buf_count at a time

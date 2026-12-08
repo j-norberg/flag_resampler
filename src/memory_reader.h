@@ -39,8 +39,6 @@ public:
 		_frame_count = frame_count;
 	}
 
-	int64_t get_frame_count() { return _frame_count; }
-
 	int get_padding_frame_count() override { return 0; }
 	int get_sample_rate() override { return _sample_rate; }
 	int get_channel_count() override { return _channel_count; }
