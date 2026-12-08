@@ -12,7 +12,7 @@ write audio on stdin/stdout. Build and verify it with the steps under "How do I 
 * Support very long files (much larger than your RAM could hold)
 * Internal resolution of 64-bit (required for convolution of very long filters)
 * Support reading and writing 64-bit audio (needed for testing, less for practical use)
-* Attempts to predict the signal before and after the input file to gracefully handle a "gapless playback" issue where a continous audio-stream (an entire album) is cut up and resampled as individual tracks. (IMHO an engineer should resample the complete-stream before cutting up the individual tracks).
+* Attempts to predict the signal before and after the input file (Linear Predictive Coding: a 64th-order model fitted with Burg's method to the last 2048 samples at each end, extrapolated 2048 samples and faded out) to gracefully handle a "gapless playback" issue where a continous audio-stream (an entire album) is cut up and resampled as individual tracks. (IMHO an engineer should resample the complete-stream before cutting up the individual tracks).
 
 ### Algorithm / Approach ###
 

@@ -21,7 +21,8 @@
 
 #pragma warning( pop )
 
-#include <math.h> // for fabs
+#include <math.h>
+#include <vector>
 
 #include "file_reader.h"
 
@@ -59,115 +60,86 @@ public:
 	void write(int i, double v) { _buf[i * _stride] = v; }
 };
 
-struct ACValue
-{
-	double slope0 = 0;
-	double slope1 = 0;
-	double slope2 = 0;
-	double ofs = 0;
-
-	ACValue(BufReader& buf, int index)
-	{
-		double a = buf.read(index + 0);
-		double b = buf.read(index + 1);
-		double c = buf.read(index + 2);
-		double d = buf.read(index + 3);
-
-		ofs = a;
-		slope0 = b - a;
-		slope1 = c - b;
-		slope2 = d - c;
-	}
-
-	// Score, lower is closer
-	double Score(ACValue& v)
-	{
-		return
-			fabs(slope0 - v.slope0) +
-			fabs(slope1 - v.slope1) +
-			fabs(slope2 - v.slope2) +
-			fabs(ofs - v.ofs) * 0.1; // weigh the difference in sum less
-	}
-};
-
-
-
 // tuning constants for predict()
 namespace predict_tuning
 {
-	const double k_quiet_limit = 9.0 / 65000.0;	// "very quiet" = a few LSBs of a 16-bit file
-	const double k_slope_decay = 0.95;			// limits the slope severely
-	const double k_pull_to_zero = 0.3;			// aim slowly toward 0 (allows oscillation)
-	const double k_value_decay = 0.9;			// clamp the value (pull to 0)
+	const int k_order = 64;					// LPC order (number of past samples each prediction looks at)
+	const int k_analysis_frames = 2048;		// how much history is analyzed (most recent samples)
 }
 
+// Linear predictive coding: fit an all-pole model to the history with Burg's method, then run it
+// forward to extrapolate. Burg needs no window (so tonal material is not smeared the way it is by the
+// autocorrelation method) and still always gives a stable filter, so the prediction can't blow up.
+// The result is faded out so it ends in silence rather than a stale tone.
+//
 // fill_count = how many samples need to be filled (starting at 0), counting into future
 // history_count = how many samples of history we have (starting at 0) counting to the past
 void predict(BufWriter& predicted, BufReader& history, int fill_count, int history_count)
 {
-	// limit based on a small value on a cd
-	double limit = predict_tuning::k_quiet_limit;
+	using namespace predict_tuning;
 
-	// if 3 last very quiet, do linear
-	if (
-		fabs(history.read(0)) < limit &&
-		fabs(history.read(1)) < limit &&
-		fabs(history.read(2)) < limit
-		)
+	int n = history_count < k_analysis_frames ? history_count : k_analysis_frames;
+	int order = k_order;
+	if (order > n / 4)
+		order = n / 4;
+
+	// nothing to learn from, predict silence
+	if (order < 1)
 	{
-		double slope = history.read(0) - history.read(1);
-
-		double v = history.read(0);
 		for (int i = 0; i < fill_count; ++i)
-		{
-			slope *= predict_tuning::k_slope_decay;					// limit slope severely
-			v += slope;						// also aim slow toward 0 (allow oscillation)
-			slope -= v * predict_tuning::k_pull_to_zero;
-			v *= predict_tuning::k_value_decay;						// clamp v (pull to 0)
-			predicted.write(i,v);	// write
-		}
+			predicted.write(i, 0.0);
 		return;
 	}
 
-	// try autocorrelation?
-	// look at 4 samples care about the slopes a lot and the avg value a little
-	// look in entire history and find best match
-	// copy-paste the best match over and over
-	ACValue edge(history, 0);
-	int best_ind = 0;
-	double best_score = 1000; //
-	double best_ofs = 0; //
-	for (int i = 4; i < history_count - 3; ++i)
-	{
-		ACValue v(history, i);
-		double score = edge.Score(v);
-		// printf("i=%d, score=%f\n", i, score);
+	// forward and backward prediction errors, in time order (oldest first)
+	std::vector<double> f((size_t)n), b((size_t)n);
+	for (int k = 0; k < n; ++k)
+		f[(size_t)(n - 1 - k)] = b[(size_t)(n - 1 - k)] = history.read(k);
 
-		if (score < best_score)
+	// Burg: c[j-1] is the weight of x[t-j] in the prediction of x[t]
+	std::vector<double> c((size_t)order), tmp((size_t)order);
+	for (int m = 1; m <= order; ++m)
+	{
+		double num = 0, den = 0;
+		for (int i = m; i < n; ++i)
 		{
-			best_ind = i;
-			best_score = score;
-			best_ofs = v.ofs;
+			num += f[(size_t)i] * b[(size_t)(i - 1)];
+			den += f[(size_t)i] * f[(size_t)i] + b[(size_t)(i - 1)] * b[(size_t)(i - 1)];
 		}
+		if (!(den > 0))
+			break; // silence (or exhausted), the coefficients so far are still good
+		double k = 2.0 * num / den; // reflection coefficient, |k| <= 1
+
+		for (int i = n - 1; i >= m; --i)
+		{
+			double fi = f[(size_t)i];
+			f[(size_t)i] = fi - k * b[(size_t)(i - 1)];
+			b[(size_t)i] = b[(size_t)(i - 1)] - k * fi;
+		}
+
+		for (int j = 0; j < m - 1; ++j)
+			tmp[(size_t)j] = c[(size_t)j] - k * c[(size_t)(m - 2 - j)];
+		for (int j = 0; j < m - 1; ++j)
+			c[(size_t)j] = tmp[(size_t)j];
+		c[(size_t)(m - 1)] = k;
 	}
 
-//	printf("fill_count=%d, best_ind=%d best_ofs=%f edge_ofs=%f\n", fill_count, best_ind, best_ofs, edge.ofs);
+	// run the filter forward, seeded with the most recent samples (oldest first)
+	std::vector<double> x((size_t)(order + fill_count));
+	for (int k = 0; k < order; ++k)
+		x[(size_t)(order - 1 - k)] = history.read(k);
 
-	double lf_ofs = edge.ofs - best_ofs;
-//	printf("lf_ofs=%f\n", lf_ofs);
-
-	// copy all
-	int read_i = best_ind - 1;
 	for (int i = 0; i < fill_count; ++i)
 	{
-		double x = (i + 0.5) / (double)fill_count;
-		double scale = 1.0 - x*x*(3.0-2.0*x);
-		double v = (history.read(read_i) + lf_ofs) * scale;
-		predicted.write(i, v);
+		double v = 0;
+		for (int j = 1; j <= order; ++j)
+			v += c[(size_t)(j - 1)] * x[(size_t)(order + i - j)];
+		x[(size_t)(order + i)] = v;
 
-		read_i -= 1;
-		if (read_i < 0)
-			read_i = best_ind - 1;
+		// fade out (smoothstep) over the whole prediction
+		double t = (i + 0.5) / (double)fill_count;
+		double scale = 1.0 - t * t * (3.0 - 2.0 * t);
+		predicted.write(i, v * scale);
 	}
 }
 
