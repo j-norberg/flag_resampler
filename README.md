@@ -44,6 +44,10 @@ https://src.hydrogenaudio.org/compareresults?id1=e7edd41d-14ee-41f5-ac11-3a7d9fd
 | foldback of a tone 2 to 20 Hz above the output Nyquist frequency | below -100 dB |
 | impulse response (a single sample, 10 rate pairs, impulse on and between output samples): group delay | energy centre within 1e-6 samples of the ideal position (measured about 2e-9) |
 | impulse response: symmetry (linear phase) | mirrored samples within 1e-9 of the peak (measured about 1e-12) |
+| gapless join: a full-scale sine cut in two, each part written to a wav file and converted on its own, then joined (15 cases, 1 to 20 kHz, 44.1k/48k/96k/32k) | within 1e-4 (-80 dB) of the ideal sine for 256 samples either side of the join, never above full scale (measured 5e-6 at worst, about 1e-8 for most; without edge prediction the deviation is 1e-2 or worse and it clips) |
+| gapless join, short files: sine files of 100, 561, 1000, 2047 and 2048 frames (shorter than the 2048 frame prediction window) | the first and last 20 output samples within 1e-4 of the ideal sine (measured 2e-7 at worst) |
+
+The edge prediction (LPC) has its own checks as well: Burg coefficients of a sine, extrapolation of sines, prediction in both directions, strided access, fade-out, stability on noise, and silence / short history.
 
 Lower `-q` values use shorter filters. They are faster, but those limits are not guaranteed (the transition band
 is wider, so gain near Nyquist and foldback are worse).

@@ -28,6 +28,7 @@
 #include "memory_reader.h"
 
 #include "file_reader.h"
+#include "lpc.h"
 #include "writer.h"
 
 #include "options.inl"

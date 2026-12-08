@@ -28,6 +28,7 @@
   <ItemGroup>
     <ClCompile Include="..\src\dep\pffft-double.c" />
     <ClCompile Include="..\src\file_reader.cpp" />
+    <ClCompile Include="..\src\lpc.cpp" />
     <ClCompile Include="..\src\main.cpp" />
     <ClCompile Include="..\src\streamer.cpp" />
     <ClCompile Include="..\src\writer.cpp" />
@@ -37,6 +38,7 @@
     <ClInclude Include="..\src\dep\dr_wav.h" />
     <ClInclude Include="..\src\dep\pffft-double.h" />
     <ClInclude Include="..\src\file_reader.h" />
+    <ClInclude Include="..\src\lpc.h" />
     <ClInclude Include="..\src\memory_reader.h" />
     <ClInclude Include="..\src\sample_producer.h" />
     <ClInclude Include="..\src\streamer.h" />

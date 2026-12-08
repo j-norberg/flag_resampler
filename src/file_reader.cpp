@@ -22,9 +22,9 @@
 #pragma warning( pop )
 
 #include <math.h>
-#include <vector>
 
 #include "file_reader.h"
+#include "lpc.h"
 
 // this struct holds the dr_wav and dr_flac structs
 struct FileReaderImpl
@@ -41,107 +41,6 @@ struct FileReaderImpl
 			drflac_close(_flac);
 	}
 };
-
-class BufReader
-{
-	const double* _buf = nullptr;
-	int _stride = 1;
-public:
-	BufReader(const double* buf, int stride) : _buf(buf), _stride(stride) { }
-	double read(int i) { return _buf[i * _stride]; }
-};
-
-class BufWriter
-{
-	double* _buf = nullptr;
-	int _stride = 1;
-public:
-	BufWriter(double* buf, int stride) : _buf(buf) , _stride(stride) { }
-	void write(int i, double v) { _buf[i * _stride] = v; }
-};
-
-// tuning constants for predict()
-namespace predict_tuning
-{
-	const int k_order = 64;					// LPC order (number of past samples each prediction looks at)
-	const int k_analysis_frames = 2048;		// how much history is analyzed (most recent samples)
-}
-
-// Linear predictive coding: fit an all-pole model to the history with Burg's method, then run it
-// forward to extrapolate. Burg needs no window (so tonal material is not smeared the way it is by the
-// autocorrelation method) and still always gives a stable filter, so the prediction can't blow up.
-// The result is faded out so it ends in silence rather than a stale tone.
-//
-// fill_count = how many samples need to be filled (starting at 0), counting into future
-// history_count = how many samples of history we have (starting at 0) counting to the past
-void predict(BufWriter& predicted, BufReader& history, int fill_count, int history_count)
-{
-	using namespace predict_tuning;
-
-	int n = history_count < k_analysis_frames ? history_count : k_analysis_frames;
-	int order = k_order;
-	if (order > n / 4)
-		order = n / 4;
-
-	// nothing to learn from, predict silence
-	if (order < 1)
-	{
-		for (int i = 0; i < fill_count; ++i)
-			predicted.write(i, 0.0);
-		return;
-	}
-
-	// forward and backward prediction errors, in time order (oldest first)
-	std::vector<double> f((size_t)n), b((size_t)n);
-	for (int k = 0; k < n; ++k)
-		f[(size_t)(n - 1 - k)] = b[(size_t)(n - 1 - k)] = history.read(k);
-
-	// Burg: c[j-1] is the weight of x[t-j] in the prediction of x[t]
-	std::vector<double> c((size_t)order), tmp((size_t)order);
-	for (int m = 1; m <= order; ++m)
-	{
-		double num = 0, den = 0;
-		for (int i = m; i < n; ++i)
-		{
-			num += f[(size_t)i] * b[(size_t)(i - 1)];
-			den += f[(size_t)i] * f[(size_t)i] + b[(size_t)(i - 1)] * b[(size_t)(i - 1)];
-		}
-		if (!(den > 0))
-			break; // silence (or exhausted), the coefficients so far are still good
-		double k = 2.0 * num / den; // reflection coefficient, |k| <= 1
-
-		for (int i = n - 1; i >= m; --i)
-		{
-			double fi = f[(size_t)i];
-			f[(size_t)i] = fi - k * b[(size_t)(i - 1)];
-			b[(size_t)i] = b[(size_t)(i - 1)] - k * fi;
-		}
-
-		for (int j = 0; j < m - 1; ++j)
-			tmp[(size_t)j] = c[(size_t)j] - k * c[(size_t)(m - 2 - j)];
-		for (int j = 0; j < m - 1; ++j)
-			c[(size_t)j] = tmp[(size_t)j];
-		c[(size_t)(m - 1)] = k;
-	}
-
-	// run the filter forward, seeded with the most recent samples (oldest first)
-	std::vector<double> x((size_t)(order + fill_count));
-	for (int k = 0; k < order; ++k)
-		x[(size_t)(order - 1 - k)] = history.read(k);
-
-	for (int i = 0; i < fill_count; ++i)
-	{
-		double v = 0;
-		for (int j = 1; j <= order; ++j)
-			v += c[(size_t)(j - 1)] * x[(size_t)(order + i - j)];
-		x[(size_t)(order + i)] = v;
-
-		// fade out (smoothstep) over the whole prediction
-		double t = (i + 0.5) / (double)fill_count;
-		double scale = 1.0 - t * t * (3.0 - 2.0 * t);
-		predicted.write(i, v * scale);
-	}
-}
 
 FileReader::FileReader(const char* file_name)
 {
@@ -194,14 +93,17 @@ FileReader::FileReader(const char* file_name)
 	// fill half of buffer and 
 	read_data_from_file(k_half, k_half);
 
+	// only the frames the file really has are history; for a file shorter than the prediction window the rest of
+	// the buffer is zeros, and a sine that is preceded by a step of silence is not a sine to the model
+	const int history_frames = (int)(_total_frame_size < (int64_t)k_half ? _total_frame_size : (int64_t)k_half);
+
 	// predict each channel
 	// buf is half-way through the whole buffer
 	double* buf = _buf_interleaved_f64 + k_half * _channel_count;
 	for (int i = 0; i < _channel_count; ++i)
 	{
-		BufWriter w(buf - _channel_count + i, -_channel_count);
-		BufReader r(buf + i, _channel_count);
-		predict(w, r, k_half, k_half);
+		// predict backwards in time: write away from the start, read forward into the file
+		lpc_predict(buf - _channel_count + i, -_channel_count, k_half, buf + i, _channel_count, history_frames);
 	}
 }
 
@@ -308,14 +210,16 @@ void FileReader::read_data_from_file(size_t frame_offset, size_t frame_count)
 		_buf_predicted_tail[i] = _buf_interleaved_f64[idx];
 	}
 
+	// only the frames the file really has are history; for a file shorter than the prediction window the rest of
+	// the buffer is zeros, and a sine that is preceded by a step of silence is not a sine to the model
+	const int history_frames = (int)(_total_frame_size < (int64_t)k_half ? _total_frame_size : (int64_t)k_half);
+
 	// predict each channel
 	// buf is half-way through the whole buffer
 	double* buf = _buf_predicted_tail + samples_to_copy;
 	for (int i = 0; i < _channel_count; ++i)
 	{
-		BufReader r(buf - _channel_count + i, -_channel_count);
-		BufWriter w(buf + i, _channel_count);
-		predict(w, r, k_half, k_half);
+		lpc_predict(buf + i, _channel_count, k_half, buf - _channel_count + i, -_channel_count, history_frames);
 	}
 	_tail_frame_index = k_half;
 
@@ -324,7 +228,7 @@ void FileReader::read_data_from_file(size_t frame_offset, size_t frame_count)
 	{
 		size_t frames_read = samples_read / _channel_count;
 		size_t frames_to_read = samples_to_read / _channel_count;
-		double* dst = _buf_interleaved_f64 + frames_read * _channel_count; // write after
+		double* dst = _buf_interleaved_f64 + (frame_offset + frames_read) * _channel_count; // write after what was read (not from the start of the buffer, the offset is k_half for the first read)
 		for (; frames_read < frames_to_read; ++frames_read)
 		{
 			if (_tail_frame_index < k_buf_frames)

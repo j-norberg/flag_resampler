@@ -15,7 +15,7 @@ ifeq ($(OS),Windows_NT)
 EXE := .exe
 endif
 TARGET := flag_resampler$(EXE)
-OBJS   := main.o streamer.o writer.o file_reader.o pffft-double.o
+OBJS   := main.o streamer.o writer.o file_reader.o lpc.o pffft-double.o
 
 $(TARGET) : $(OBJS)
 	$(CXX) -o $(TARGET) $(OBJS)
