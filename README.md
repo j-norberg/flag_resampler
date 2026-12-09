@@ -31,7 +31,7 @@ write audio on stdin/stdout. Build and verify it with the steps under "How do I 
 ### Quality ###
 
 Quality measurements by "Hydrogen Audio" here (of an earlier version of the converter):
-https://src.hydrogenaudio.org/compareresults?id1=e7edd41d-14ee-41f5-ac11-3a7d9fdcdf9d&id2=0
+https://src.hydrogenaudio.org/compareresults?id1=4e2b80cd-7346-4323-a388-7854df3c5df7
 
 `flag_resampler --test` checks the following at the default quality (`-q 100`) by resampling sines in memory
 (sines of 1, 3, 5, 7, 10, 15, 20, 21 and 21.5 kHz, those below 0.4985 x the lower rate, over 13 rate pairs including 44.1k<->48k, 96k->44.1k and 15/16 and 31/24 ratios; the foldback check also runs on 48k->44.1k, 48k->40k, 48k->46k, 96k->48k, 96k->44.1k and 192k->44.1k):
