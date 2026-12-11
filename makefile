@@ -15,13 +15,17 @@ ifeq ($(OS),Windows_NT)
 EXE := .exe
 endif
 TARGET := flag_resampler$(EXE)
-OBJS   := main.o streamer.o writer.o file_reader.o lpc.o pffft-double.o
+OBJS   := main.o streamer.o writer.o file_reader.o lpc.o wav_writer.o pffft-double.o
 
 $(TARGET) : $(OBJS)
 	$(CXX) -o $(TARGET) $(OBJS)
 
 %.o: src/%.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+# plain C
+wav_writer.o: src/wav_writer.c
+	$(CC) $(CFLAGS) -c $< -o $@
 
 # the FFT library is plain C
 pffft-double.o: src/dep/pffft-double.c

@@ -4,8 +4,7 @@
 #include <cstdint>
 #include <vector> // types
 
-// implementation is in main
-#include "dep/dr_wav.h"
+#include "wav_writer.h"
 
 class ISampleProducer;
 
@@ -56,7 +55,7 @@ private:
 	int64_t _frame_index = 0;
 
 	State _state = eInit;
-	drwav* _wav = nullptr;
+	WavWriter* _wav = nullptr;
 	ISampleProducer* _sample_producer;
 
 	OutFormat _fmt;
@@ -66,7 +65,8 @@ private:
 
 public:
 
-	Writer(const char* file_name, int64_t total_frame_count, ISampleProducer* input, OutFormat fmt);
+	// software: name of this program, stored in the file (ISFT chunk), may be nullptr
+	Writer(const char* file_name, int64_t total_frame_count, ISampleProducer* input, OutFormat fmt, const char* software = nullptr);
 
 	State get_error_code()
 	{

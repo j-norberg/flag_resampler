@@ -118,27 +118,6 @@ uint32_t FormatToBitsPerSample(Writer::OutFormat fmt)
 	return 0;
 }
 
-uint32_t FormatToWavFormat(Writer::OutFormat fmt)
-{
-	switch (fmt)
-	{
-	case Writer::eFmtInt16Dithered:
-	case Writer::eFmtInt24Dithered:
-		return DR_WAVE_FORMAT_PCM;
-
-	case Writer::eFmtFloat:
-	case Writer::eFmtDouble:
-		return DR_WAVE_FORMAT_IEEE_FLOAT;
-
-	default:
-		break;
-	}
-
-	// error
-	assert(false);
-	return 0;
-}
-
 // sample_count = frames * channels, every sample (also across channels) gets its own noise value
 double* allocate_dither_noise(Writer::OutFormat fmt, int64_t sample_count)
 {
@@ -176,7 +155,7 @@ double* allocate_dither_noise(Writer::OutFormat fmt, int64_t sample_count)
 	return dest;
 }
 
-Writer::Writer(const char* file_name, int64_t total_frame_count, ISampleProducer* input, OutFormat fmt)
+Writer::Writer(const char* file_name, int64_t total_frame_count, ISampleProducer* input, OutFormat fmt, const char* software)
 {
 	_fmt = fmt;
 
@@ -189,18 +168,10 @@ Writer::Writer(const char* file_name, int64_t total_frame_count, ISampleProducer
 	input->skip_next(input->get_padding_frame_count());
 
 	// open the file here
-	drwav_data_format format;
-	format.container = drwav_container_riff;
-
-	format.bitsPerSample = FormatToBitsPerSample(fmt);
-	format.format = FormatToWavFormat(fmt);
-
 	int channel_count = input->get_channel_count();
 
-	format.channels = (uint32_t)channel_count;
-	format.sampleRate = (uint32_t)input->get_sample_rate();
-
-	_wav = drwav_open_file_write(file_name, &format);
+	bool is_float = (fmt == eFmtFloat || fmt == eFmtDouble);
+	_wav = wav_writer_open(file_name, (uint32_t)channel_count, (uint32_t)input->get_sample_rate(), FormatToBitsPerSample(fmt), is_float ? 1 : 0, software);
 	if (_wav == nullptr)
 	{
 		// can not create output file, caller checks get_error_code()
@@ -248,8 +219,9 @@ Writer::Writer(const char* file_name, int64_t total_frame_count, ISampleProducer
 Writer::~Writer()
 {
 	// close
+	// a failed close (the header could not be patched) is a write error too, but the caller has stopped looking by now
 	if (_wav != nullptr)
-		drwav_close(_wav);
+		wav_writer_close(_wav);
 
 	delete[] _buf_planar_f64;
 
@@ -367,9 +339,7 @@ bool Writer::update()
 		_dither_pos = (_dither_pos + (int64_t)frame_count * channel_count + 7919) % _dither_noise_count;
 
 	// write buffer
-	drwav_uint64 expected = (drwav_uint64)(frame_count * channel_count);
-	drwav_uint64 written = drwav_write(_wav, expected, buffer_to_use);
-	if (written != expected)
+	if (!wav_writer_write(_wav, buffer_to_use, (uint64_t)frame_count))
 	{
 		// short write (disk full, etc.)
 		_state = eWriteError;

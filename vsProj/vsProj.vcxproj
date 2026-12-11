@@ -31,6 +31,7 @@
     <ClCompile Include="..\src\lpc.cpp" />
     <ClCompile Include="..\src\main.cpp" />
     <ClCompile Include="..\src\streamer.cpp" />
+    <ClCompile Include="..\src\wav_writer.c" />
     <ClCompile Include="..\src\writer.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -42,6 +43,7 @@
     <ClInclude Include="..\src\memory_reader.h" />
     <ClInclude Include="..\src\sample_producer.h" />
     <ClInclude Include="..\src\streamer.h" />
+    <ClInclude Include="..\src\wav_writer.h" />
     <ClInclude Include="..\src\writer.h" />
   </ItemGroup>
   <PropertyGroup Label="Globals">

@@ -171,7 +171,7 @@ ExitCode perform_conversion(const std::string& out_file, int out_sr, int quality
 		streamer.reset(streamer_factory(owned_reader.release(), out_sr, quality));
 	}
 
-	Writer writer(out_file.c_str(), out_frame_count, streamer.get(), format);
+	Writer writer(out_file.c_str(), out_frame_count, streamer.get(), format, VERSION_STRING);
 
 	if (writer.get_error_code() == Writer::eNoFile)
 	{
